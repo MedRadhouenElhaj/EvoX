@@ -5,22 +5,28 @@ import {
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { ABILITIES, BALANCE } from '../data/balance'
-import { FORMS, FORM_IDS, type FormId } from '../data/forms'
+import { FORMS, type FormId } from '../data/forms'
 import { BOAR, ELDER, SPECIES, type SpeciesId } from '../data/species'
-import { MAP, PROPS, waterAt, type Prop } from '../data/world'
+import { HAVENS, MAP, PROPS, dist, waterAt, type Prop } from '../data/world'
 import type { Creature, Sim, SimEvent } from '../sim/sim'
 import { Anim } from './anim'
 import { meshes, type Assets, type ModelId } from './assets'
 import * as M from './materials'
 
 export type Quality = 'high' | 'medium' | 'low'
-const SKY = new Color('#a9dcd6')
-const LANDMARKS = new Set(['arena_spire', 'arena_arch', 'root_hollow'])
-const CASTS = new Set(['tree_a', 'tree_b', 'tree_c', 'rock_a', 'rock_b', 'boundary', 'root_hollow', 'arena_thorn', 'arena_arch', 'arena_spire', 'web_post', 'shrub_a', 'shrub_b', 'mushroom'])
+const SKY = new Color('#a9dcd6'), DAY = SKY.clone(), ASH = new Color('#e2a184'), HIGH = new Color('#d5daf6')
+const FIRE = ['#ffe66a', '#ff8a1f', '#ff4a14', '#ffc23a'], HEX = ['#ff8af0', '#c02ae0', '#ff4ab0', '#ffd0f0']
+/** Light that hangs in the air of each region. */
+const GLOW = new Set(['charred', 'vent', 'crystal', 'crack'])
+/** Ground dressing: only drawn close by. */
+const TINY = new Set(['grass', 'flowers', 'plume'])
+const LANDMARKS = new Set(['arena_spire', 'arena_arch'])
+const CASTS = new Set(['tree_a', 'tree_b', 'tree_c', 'rock_a', 'rock_b', 'boundary', 'root_hollow', 'arena_thorn', 'arena_arch', 'arena_spire', 'web_post', 'shrub_a', 'shrub_b', 'mushroom', 'charred', 'vent', 'crystal', 'pillar'])
 const VIEW_RADIUS = 36
+const MAX_PARTICLES = 260
 
 interface Kind { props: Prop[]; mats: Matrix4[]; inst: InstancedMesh[] }
-interface Actor { id: number; species: SpeciesId; group: Group; anim: Anim; px: number; pz: number; pf: number; f: number; mood: string; dead: boolean; fade: number }
+interface Actor { id: number; species: SpeciesId; group: Group; anim: Anim; px: number; pz: number; pf: number; f: number; mood: string; dead: boolean; fade: number; air: number }
 interface Particle { p: Vector3; v: Vector3; life: number; max: number; size: number; color: Color; gravity: number; /** Drawn into the slime's mouth. */ sucked?: boolean }
 
 const mixAngle = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
@@ -50,7 +56,12 @@ export class View {
   private partMesh: InstancedMesh
   private water: ShaderMaterial
   private leap: Mesh; private lane: Mesh; private stomp: Mesh; private eat: Mesh; private eatFill: ShaderMaterial
-  private safeRing: Mesh
+  private safeRings: Mesh[] = []
+  private quakes: Mesh[] = []
+  private blades: Mesh[] = []
+  private winds: Mesh[] = []
+  private mote = 0
+  private lift = 0
   private vortex: Mesh
   private suck = 0
   private streak = 0
@@ -100,9 +111,17 @@ export class View {
     this.stomp = decal(new CircleGeometry(1, 40), '#ff4a3a', 0.5)
     const edge = decal(new RingGeometry(0.95, 1, 48), '#fff1d0', 0.95)
     edge.visible = true; edge.position.y = 0.01; this.stomp.add(edge)
-    this.safeRing = decal(new RingGeometry(MAP.hollow.r - 0.12, MAP.hollow.r + 0.05, 72), '#8fffd0', 0.5)
-    this.safeRing.visible = true
-    this.safeRing.position.set(MAP.hollow.x, 0.05, MAP.hollow.z)
+    for (const h of HAVENS) {
+      const g = decal(new RingGeometry(h.r - 0.12, h.r + 0.05, 72), '#8fffd0', 0.5)
+      g.visible = true
+      g.position.set(h.x, 0.05, h.z)
+      this.safeRings.push(g)
+    }
+    for (let i = 0; i < 6; i++) {
+      const g = decal(new CircleGeometry(ELDER.erupt.radius, 32), '#ff4a14', 0.5), e = decal(new RingGeometry(ELDER.erupt.radius * 0.94, ELDER.erupt.radius, 40), '#fff1d0', 0.95), core = decal(new CircleGeometry(ELDER.erupt.radius, 32), '#ffe66a', 0.6)
+      e.visible = core.visible = true; e.position.y = 0.01; core.position.y = 0.005; g.add(e, core)
+      this.quakes.push(g)
+    }
     this.eatFill = new ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, uniforms: { t: { value: 0 } },
       vertexShader: 'varying vec2 v; void main(){ v = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
       fragmentShader: 'uniform float t; varying vec2 v; void main(){ float a = atan(v.x, -v.y) / 6.28318 + .5; gl_FragColor = a < t ? vec4(1.,.95,.6,.95) : vec4(.05,.12,.12,.45); }' })
@@ -116,12 +135,21 @@ export class View {
     this.vortex.renderOrder = 4
     this.playerRoot.add(this.vortex)
 
-    this.partMesh = new InstancedMesh(new SphereGeometry(1, 7, 5), new MeshBasicMaterial({ toneMapped: false }), 160)
+    this.partMesh = new InstancedMesh(new SphereGeometry(1, 7, 5), new MeshBasicMaterial({ toneMapped: false }), MAX_PARTICLES)
     this.partMesh.instanceMatrix.setUsage(DynamicDrawUsage)
     this.partMesh.frustumCulled = false
     this.partMesh.count = 0
     this.partMesh.setColorAt(0, SKY)
     this.scene.add(this.partMesh)
+    const wind = new MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), shade = new MeshBasicMaterial({ color: '#4a3fb0', transparent: true, opacity: 0.45, depthWrite: false }), arc = new RingGeometry(0.2, 0.42, 14, 1, 0.35, Math.PI - 0.7).rotateX(-Math.PI / 2), ring = new RingGeometry(0.12, 0.54, 16, 1, 0.25, Math.PI - 0.5).rotateX(-Math.PI / 2)
+    wind.side = shade.side = DoubleSide
+    for (let i = 0; i < 20; i++) {
+      const m = new Mesh(arc, wind), o = new Mesh(ring, shade)
+      o.position.y = -0.02; m.add(o); m.visible = false; m.renderOrder = 4
+      this.blades.push(m); this.scene.add(m)
+    }
+    const cone = new CylinderGeometry(1.05, 0.28, 2.7, 26, 8, true).translate(0, 1.35, 0)
+    for (let i = 0; i < 4; i++) { const m = new Mesh(cone, M.tornadoMaterial()); m.visible = false; m.renderOrder = 4; this.winds.push(m); this.scene.add(m) }
     const glob = new MeshBasicMaterial({ color: '#c46bff', toneMapped: false }), halo = new MeshBasicMaterial({ color: '#d9ff4a', transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false })
     for (let i = 0; i < 9; i++) {
       const b = new Mesh(new SphereGeometry(0.2, 12, 8), glob), h = new Mesh(new SphereGeometry(0.36, 12, 8), halo)
@@ -142,31 +170,41 @@ export class View {
       const mats = props.map(p => new Matrix4().compose(new Vector3(p.x, kind === 'lily' ? -0.1 : 0, p.z), q.setFromAxisAngle(Y, p.rot).clone(), new Vector3(p.scale, p.scale, p.scale)))
       const inst = meshes(env.getObjectByName(kind)!).map(src => {
         const name = (src.material as Material).name
-        const mat = name === 'gloss' ? M.sceneryGloss : kind === 'grass' || kind === 'flowers' || kind === 'reeds' ? M.grass : kind.startsWith('tree') || kind.startsWith('shrub') ? M.foliage : M.scenery
+        const mat = name === 'gloss' ? (GLOW.has(kind) ? M.emberGloss : M.sceneryGloss) : ['grass', 'flowers', 'reeds', 'windflower', 'plume'].includes(kind) ? M.grass : kind.startsWith('tree') || kind.startsWith('shrub') ? M.foliage : M.scenery
         const im = new InstancedMesh(src.geometry, mat, props.length)
         im.frustumCulled = false
         im.castShadow = CASTS.has(kind)
-        im.receiveShadow = kind !== 'grass' && kind !== 'flowers'
+        im.receiveShadow = !TINY.has(kind)
         this.scene.add(im)
         return im
       })
       this.kinds.push({ props, mats, inst })
     }
-    for (const id of FORM_IDS) {
-      const model = this.assets.get(id), group = model.scene, jelly: Mesh[] = []
-      for (const m of meshes(group)) {
-        const name = (m.material as Material).name
-        m.castShadow = true
-        m.frustumCulled = false
-        if (name === 'jelly') jelly.push(m)
-        else m.material = M.creatureMaterial(name)
-      }
-      group.scale.setScalar(FORMS[id].scale)
-      group.visible = false
-      this.playerRoot.add(group)
-      this.forms.set(id, { group, anim: new Anim(group, model), jelly })
-    }
+    this.formFor('slime')
     this.setQuality(this.quality)
+  }
+
+  /** The model for a form. Until it has loaded, the last shape stays on screen. */
+  private shown: FormId = 'slime'
+  private formFor(id: FormId) {
+    let f = this.forms.get(id)
+    if (f) { this.shown = id; return f }
+    if (!this.assets.models.has(id)) { void this.assets.fetch(id); return this.forms.get(this.shown)! }
+    const model = this.assets.get(id), group = model.scene, jelly: Mesh[] = []
+    for (const m of meshes(group)) {
+      const name = (m.material as Material).name
+      m.castShadow = true
+      m.frustumCulled = false
+      if (name === 'jelly') { jelly.push(m); m.material = this.quality === 'low' ? M.jellyLow : M.jellyHigh }
+      else m.material = M.creatureMaterial(name)
+    }
+    group.scale.setScalar(FORMS[id].scale)
+    group.visible = false
+    this.playerRoot.add(group)
+    f = { group, anim: new Anim(group, model), jelly }
+    this.forms.set(id, f)
+    this.shown = id
+    return f
   }
 
   setQuality(q: Quality) {
@@ -199,7 +237,7 @@ export class View {
   }
 
   burst(x: number, y: number, z: number, n: number, colors: string[], speed = 3, size = 0.09, life = 0.6, gravity = 7) {
-    for (let i = 0; i < n && this.particles.length < 160; i++) {
+    for (let i = 0; i < n && this.particles.length < MAX_PARTICLES; i++) {
       const a = Math.random() * 6.283, e = Math.random()
       this.particles.push({ p: new Vector3(x, y, z), v: new Vector3(Math.cos(a) * speed * (0.4 + e * 0.6), speed * (0.4 + Math.random() * 0.8), Math.sin(a) * speed * (0.4 + e * 0.6)), life, max: life, size: size * (0.6 + Math.random() * 0.8), color: new Color(colors[i % colors.length]), gravity })
     }
@@ -207,13 +245,13 @@ export class View {
   shake(n: number) { if (this.shakeOn) this.shakeAmt = Math.min(0.35, this.shakeAmt + n) }
 
   handle(e: SimEvent, sim: Sim) {
-    const p = sim.player, me = this.forms.get(sim.progress.form)!
+    const p = sim.player, me = this.formFor(sim.progress.form)
     switch (e.type) {
       case 'swing': me.anim.once('attack', 0.42); break
       case 'gulp': this.shake(0.07); break
       case 'hit': {
         const c = sim.creatures.find(q => q.id === e.id), a = this.actors.get(e.id), h = c ? SPECIES[c.species].radius : 0.5
-        this.burst(e.x, 0.3 + h * 0.6, e.z, e.poison ? 3 : 12, e.poison ? ['#c46bff', '#d9ff4a'] : ['#ffffff', '#fff0a8', '#ffb35c'], e.poison ? 1.2 : 4.4, e.poison ? 0.07 : 0.1, 0.45, e.poison ? -1 : 8)
+        this.burst(e.x, 0.3 + h * 0.6, e.z, e.poison ? 3 : 12, e.burn ? FIRE : e.poison ? ['#c46bff', '#d9ff4a'] : ['#ffffff', '#fff0a8', '#ffb35c'], e.poison ? 1.2 : 4.4, e.poison ? 0.07 : 0.1, 0.45, e.poison ? -1 : 8)
         if (!e.poison) this.shake(0.05)
         if (!e.poison && a && c && c.life === 'alive' && (c.mood === 'idle' || c.mood === 'wander' || c.mood === 'flee' || c.mood === 'pursue' || c.mood === 'recover') && c.species !== 'boar') a.anim.once('hurt')
         break
@@ -223,12 +261,14 @@ export class View {
       case 'evolve': for (const f of this.forms.values()) f.anim.stopShot(); me.anim.once('evolve'); this.burst(p.x, 0.6, p.z, 36, ['#7dffc4', '#ffe27a', '#8fd0ff', '#d59bff'], 4.4, 0.12, 1.1, 3); break
       case 'death': me.anim.once('death'); this.burst(p.x, 0.4, p.z, 18, ['#7dffc4', '#2fae88'], 3); break
       case 'respawn': for (const f of this.forms.values()) f.anim = new Anim(f.group, this.assets.get([...this.forms].find(([, v]) => v === f)![0])); this.prev = { x: p.x, z: p.z, y: 0, f: p.facing }; this.focus.set(p.x, 0, p.z); break
-      case 'ability': { const s = ABILITIES[e.id][sim.form.tier] as any; me.anim.once(e.id, e.id === 'charge' ? s.distance / s.speed + 0.18 : e.id === 'leap' ? s.duration + 0.15 : 0.45); break }
+      case 'ability': { const s = ABILITIES[e.id][sim.form.tier] as any; me.anim.once(e.id, e.id === 'charge' ? s.distance / s.speed + 0.18 : e.id === 'leap' ? s.duration + 0.15 : e.id === 'flame' ? s.time + 0.2 : 0.5); break }
       case 'land': this.burst(e.x, 0.15, e.z, 16, waterAt(e.x, e.z) === 'land' ? ['#d9c79a', '#a8d86a'] : ['#c8f6ff', '#6fd0ff'], 3.4, 0.11); this.shake(0.06); break
       case 'venom-hit': this.burst(e.x, 0.5, e.z, 10, ['#c46bff', '#d9ff4a'], 2.4); break
       case 'stomp': this.burst(e.x, 0.1, e.z, 30, ['#c9a08a', '#8a5a5a', '#ffd0a0'], 6, 0.14, 0.7, 9); this.shake(0.2); break
       case 'boar-crash': { const b = sim.boar; if (b) this.burst(b.x, 0.8, b.z, 22, ['#ff5a6e', '#6a3a4a', '#ffffff'], 5, 0.13); this.shake(0.22); break }
       case 'elder-crash': this.burst(e.x, 0.8, e.z, 18, ['#c9b79a', '#ffffff', '#ffe27a'], 4.5, 0.12); this.shake(0.16); break
+      case 'erupt': this.burst(e.x, 0.2, e.z, 26, FIRE, 6.5, 0.17, 0.7, 9); this.shake(0.12); break
+      case 'volley': this.burst(e.x, 1, e.z, 8, ['#ffffff', '#b8c4ff'], 3, 0.08, 0.4, 1); break
       case 'brood': this.burst(e.x, 0.3, e.z, 24, ['#c46bff', '#ffffff'], 4.5, 0.11); this.shake(0.08); break
       case 'elder-eaten': this.burst(p.x, 0.8, p.z, 40, ['#ffe27a', '#ff8fc8', '#7dffc4'], 5.5, 0.13, 1.2, 4); this.shake(0.15); break
       case 'victory': this.burst(0, 1.5, MAP.arena.z, 40, ['#ffe27a', '#ff8fc8', '#7dffc4', '#8fd0ff'], 6, 0.13, 1.6, 4); break
@@ -247,22 +287,22 @@ export class View {
       group.add(root)
       if (c.species === 'boar') this.addBrambles(group)
       this.scene.add(group)
-      a = { id: 0, species: c.species, group, anim: new Anim(root, model), px: 0, pz: 0, pf: 0, f: 0, mood: '', dead: false, fade: 1 }
+      a = { id: 0, species: c.species, group, anim: new Anim(root, model), px: 0, pz: 0, pf: 0, f: 0, mood: '', dead: false, fade: 1, air: 0 }
     }
-    Object.assign(a, { id: c.id, px: c.x, pz: c.z, pf: c.facing, f: c.facing, mood: '', dead: false })
+    Object.assign(a, { id: c.id, px: c.x, pz: c.z, pf: c.facing, f: c.facing, mood: '', dead: false, air: SPECIES[c.species].flies ?? 0 })
     a.group.scale.setScalar(1)
     a.anim.loop('idle')
     this.actors.set(c.id, a)
     return a
   }
 
-  /** Three thorn clusters round the boar, one per layer. */
+  /** Thorn clusters round the boar, one pair per layer. */
   private addBrambles(group: Group) {
     const src = meshes(this.assets.get('environment').scene.getObjectByName('arena_thorn')!)
-    for (let layer = 0; layer < 3; layer++) {
+    for (let layer = 0; layer < 5; layer++) {
       const g = new Group()
-      for (let i = 0; i < 3; i++) for (const s of src) {
-        const an = ((layer + i * 3 + 0.5) / 9) * Math.PI * 2, m = new Mesh(s.geometry, M.palette)
+      for (let i = 0; i < 2; i++) for (const s of src) {
+        const an = ((layer + i * 5 + 0.5) / 10) * Math.PI * 2, m = new Mesh(s.geometry, M.palette)
         m.position.set(Math.sin(an) * 1.35, 0, Math.cos(an) * 1.35); m.rotation.y = an * 2.3; m.scale.setScalar(0.5); m.castShadow = true
         g.add(m)
       }
@@ -281,7 +321,7 @@ export class View {
         else if (a.anim.playing === 'windup') a.anim.stopShot()
       } else if (SPECIES[c.species].elder) {
         if (c.species === 'broodmother' && (c.mood === 'windup' || c.mood === 'charge-windup')) a.anim.once('attack', c.t / 0.58)
-      } else if (c.mood === 'windup') a.anim.once('attack', SPECIES[c.species].attack!.windup / (c.species === 'mantis' ? 0.6 : 0.58))
+      } else if (c.mood === 'windup') a.anim.once('attack', SPECIES[c.species].attack!.windup / (c.species === 'mantis' ? 0.6 : c.species === 'hornet' ? 0.54 : 0.58))
     }
     if (c.species === 'boar') {
       if (c.mood === 'charge') a.anim.loop('charge', 1.3)
@@ -299,15 +339,16 @@ export class View {
     // Player
     const jump = Math.hypot(p.x - this.prev.x, p.z - this.prev.z) > 3
     const x = jump ? p.x : this.prev.x + (p.x - this.prev.x) * alpha, z = jump ? p.z : this.prev.z + (p.z - this.prev.z) * alpha
-    const w = p.action?.kind === 'leap' ? 'land' : p.water
+    const flies = sim.form.flies, w = p.action?.kind === 'leap' || flies ? 'land' : p.water
     const sink = w === 'deep' ? -0.52 : w === 'shallow' ? -0.26 : 0
     this.yOff += (sink - this.yOff) * Math.min(1, dt * 8)
-    const y = this.prev.y + (p.y - this.prev.y) * alpha + this.yOff + (w === 'deep' ? Math.sin(M.U.time.value * 2.6) * 0.05 : 0)
+    const y = this.prev.y + (p.y - this.prev.y) * alpha + this.yOff + (w === 'deep' ? Math.sin(M.U.time.value * 2.6) * 0.05 : 0) + (this.lift += ((flies ? 0.42 + Math.sin(M.U.time.value * 3.4) * 0.08 : 0) - this.lift) * Math.min(1, dt * 6))
     this.shownFacing = mixAngle(this.shownFacing, mixAngle(this.prev.f, p.facing, alpha), Math.min(1, dt * 18))
     this.playerRoot.position.set(x, y, z)
     this.playerRoot.rotation.y = this.shownFacing
-    for (const [id, f] of this.forms) {
-      const on = id === sim.progress.form
+    const mine = this.formFor(sim.progress.form)
+    for (const f of this.forms.values()) {
+      const on = f === mine
       f.group.visible = on
       if (!on) continue
       if (p.inhaling) f.anim.cut('attack')
@@ -318,16 +359,21 @@ export class View {
     // Creatures
     const seen = new Set<number>()
     for (const c of sim.creatures) {
-      const a = this.actorFor(c)
       seen.add(c.id)
+      // Models for distant wildlife are only made once they come into view.
+      if (!this.actors.has(c.id) && Math.hypot(c.x - this.focus.x, c.z - this.focus.z) > VIEW_RADIUS) continue
+      const a = this.actorFor(c)
       const cx = a.px + (c.x - a.px) * alpha, cz = a.pz + (c.z - a.pz) * alpha
       const near = Math.hypot(cx - this.focus.x, cz - this.focus.z) < VIEW_RADIUS
       a.group.visible = near
       if (!near) continue
       const water = waterAt(cx, cz), hopY = c.hop && c.species === 'frog' ? Math.sin((1 - c.hop / 0.45) * Math.PI) * 0.55 : c.leap && c.mood === 'leap' ? Math.sin(c.leap.t * Math.PI) * ELDER.leap.height : 0
       a.f = mixAngle(a.f, mixAngle(a.pf, c.facing, alpha), Math.min(1, dt * 16))
-      const big = SPECIES[c.species].scale ?? 1
-      a.group.position.set(cx, hopY + (water === 'deep' ? -0.32 : water === 'shallow' ? -0.2 : 0), cz)
+      const big = SPECIES[c.species].scale ?? 1, high = SPECIES[c.species].flies ?? 0
+      // Fliers hover, sink when winded, and drop when caught or beaten.
+      const goal = c.life !== 'alive' || sim.pulled(c) ? 0 : c.mood === 'recover' ? high * 0.25 : c.mood === 'lunge' ? 0.1 : high + Math.sin(M.U.time.value * 3 + c.id) * 0.12 * Math.min(1, high)
+      if (high) a.air += (goal - a.air) * Math.min(1, dt * 9)
+      a.group.position.set(cx, hopY + (high ? a.air : water === 'deep' ? -0.32 : water === 'shallow' ? -0.2 : 0), cz)
       a.group.rotation.y = a.f
       // Sucked prey stretches towards the mouth, spins and shrinks to fit.
       const pull = sim.pulled(c) ? Math.max(0, 1 - Math.max(0, Math.hypot(cx - x, cz - z) - 0.8) / 2.4) : 0
@@ -340,7 +386,7 @@ export class View {
       if (big > 1 && c.life === 'alive' && !sim.pulled(c)) {
         // Crouch and tremble before striking; sway and see stars while winded.
         const T = M.U.time.value
-        if (c.mood === 'charge-windup' || c.mood === 'leap-windup') { a.group.scale.set(k * 1.12, k * 0.84, k * 0.92); a.group.position.x += Math.sin(T * 60) * 0.05 }
+        if (c.mood === 'charge-windup' || c.mood === 'leap-windup' || c.mood === 'cast-windup') { a.group.scale.set(k * 1.12, k * 0.84, k * 0.92); a.group.position.x += Math.sin(T * 60) * 0.05 }
         if (c.mood === 'recover') { a.group.rotation.z = Math.sin(T * 5) * 0.12; if (live && Math.random() < 0.12) this.burst(cx, 1.7, cz, 1, ['#ffe27a'], 1.2, 0.11, 0.6, 1) }
       }
       if (c.species === 'boar') a.group.children.slice(1).forEach((g, i) => (g.visible = c.life === 'alive' && i < sim.brambles))
@@ -353,6 +399,8 @@ export class View {
       this.pool.set(a.species, [...(this.pool.get(a.species) ?? []), a])
     }
     this.decals(sim)
+    this.powers(sim, x, z, live)
+    this.air(live)
     this.drawParticles(live)
     this.moveCamera(x, z, dt)
     this.cullProps()
@@ -370,7 +418,7 @@ export class View {
       this.leap.scale.setScalar(t.ok ? 1 + Math.sin(M.U.time.value * 5) * 0.06 : 0.55)
       this.leap.children[0].visible = t.ok
     }
-    const b = sim.fight, el = b && b.species !== 'boar' ? b : null, C = el && el.species !== 'croaker' ? ELDER.charge[el.species as 'cinderback' | 'broodmother'] : null
+    const b = sim.fight, el = b && b.species !== 'boar' ? b : null, C = el && (el.species === 'cinderback' || el.species === 'broodmother') ? ELDER.charge[el.species] : null
     this.lane.visible = !!b && b.mood === 'charge-windup'
     this.stomp.visible = !!b && (b.mood === 'stomp-windup' || b.mood === 'leap-windup' || b.mood === 'leap')
     if (b && this.lane.visible) {
@@ -385,12 +433,58 @@ export class View {
     const eat = p.consuming && sim.creatures.find(c => c.id === p.consuming!.id)
     this.eat.visible = !!eat
     if (eat) { this.eat.position.set(eat.x, 0.12, eat.z); this.eatFill.uniforms.t.value = p.consuming!.t / BALANCE.consume.time }
-    ;(this.safeRing.material as MeshBasicMaterial).opacity = 0.35 + 0.15 * Math.sin(M.U.time.value * 2)
+    for (const r of this.safeRings) (r.material as MeshBasicMaterial).opacity = 0.35 + 0.15 * Math.sin(M.U.time.value * 2)
+    this.quakes.forEach((m, i) => {
+      const e = sim.eruptions[i]
+      m.visible = !!e
+      if (e) { m.position.set(e.x, 0.07, e.z); m.children[1].scale.setScalar(Math.max(0.02, 1 - e.t / ELDER.erupt.fuse)) }
+    })
+    this.blades.forEach((m, i) => {
+      const b = sim.blades[i]
+      m.visible = !!b
+      if (b) { m.position.set(b.x, 0.5, b.z); m.rotation.y = Math.atan2(b.dx, b.dz) + Math.PI; m.scale.setScalar(1.25) }
+    })
     this.shots.forEach((m, i) => {
       const s = sim.projectiles[i]
       m.visible = !!s
       if (s) { m.position.set(s.x, 0.55, s.z); m.scale.setScalar((s.stage ? 1.45 : 1) * (1 + 0.12 * Math.sin(M.U.time.value * 30))); if (Math.random() < 0.4) this.burst(s.x, 0.5, s.z, 1, ['#c46bff', '#d9ff4a'], 0.6, 0.07, 0.4, 1) }
     })
+  }
+
+  /** Fire breath and tornadoes. */
+  private powers(sim: Sim, x: number, z: number, dt: number) {
+    const p = sim.player, f = sim.form, hex = f.infuse === 'venom'
+    if (p.flame && dt) {
+      const a = ABILITIES.flame[f.tier], round = a.halfCone > 3, y = 0.45 + this.lift
+      for (let i = 0; i < (round ? 9 : 6) && this.particles.length < MAX_PARTICLES; i++) {
+        const an = this.shownFacing + (Math.random() * 2 - 1) * a.halfCone * 0.9, life = 0.34 + Math.random() * 0.16, v = (a.range / life) * (0.65 + Math.random() * 0.4), c = hex ? HEX : FIRE
+        this.particles.push({ p: new Vector3(x + Math.sin(an) * 0.6, y, z + Math.cos(an) * 0.6), v: new Vector3(Math.sin(an) * v, 0.5 + Math.random() * 1.2, Math.cos(an) * v), life, max: life, size: 0.16 + Math.random() * 0.2, color: new Color(c[Math.floor(Math.random() * 4)]), gravity: -1 })
+      }
+    }
+    const tint = hex ? '#a85cff' : f.infuse === 'burn' ? '#ff7a1f' : '#cfe9ff'
+    this.winds.forEach((m, i) => {
+      const w = sim.tornados[i]
+      m.visible = !!w
+      if (!w) return
+      const r = ABILITIES.gust[w.stage].radius
+      m.position.set(w.x, 0, w.z)
+      m.scale.set(r, 0.7 + 0.35 * r, r)
+      ;((m.material as ShaderMaterial).uniforms.uColor.value as Color).set(tint)
+      if (dt && Math.random() < 0.5) this.burst(w.x, 0.15, w.z, 1, f.infuse === 'burn' ? FIRE : hex ? ['#c46bff', '#d9ff4a'] : ['#ffffff', '#d8f08a'], 2.4, 0.08, 0.5, -3)
+    })
+  }
+
+  /** Haze and drifting motes that give each region its own air. */
+  private air(dt: number) {
+    const near = (k: { x: number; z: number; r: number }) => Math.max(0, Math.min(1, (k.r + 9 - dist(this.focus, k)) / 12)), hot = Math.max(near(MAP.ember), near(MAP.dens.salamander)), high = Math.max(near(MAP.gale), near(MAP.dens.moth))
+    SKY.copy(DAY).lerp(ASH, hot * 0.7).lerp(HIGH, high * 0.8)
+    const k = Math.max(hot, high)
+    for (this.mote += dt * 16 * k; this.mote > 1; this.mote--) {
+      if (this.particles.length > MAX_PARTICLES * 0.6) { this.mote = 0; break }
+      const at = new Vector3(this.focus.x + (Math.random() - 0.5) * 22, hot > high ? 0.1 : 0.6 + Math.random() * 3, this.focus.z + (Math.random() - 0.6) * 18)
+      this.particles.push(hot > high ? { p: at, v: new Vector3((Math.random() - 0.5) * 0.8, 1 + Math.random(), (Math.random() - 0.5) * 0.8), life: 2.4, max: 2.4, size: 0.045, color: new Color(FIRE[Math.floor(Math.random() * 4)]), gravity: 0 }
+        : { p: at, v: new Vector3(3.5 + Math.random() * 2, -0.2, 0.8), life: 2.2, max: 2.2, size: 0.05, color: new Color(Math.random() < 0.6 ? '#ffffff' : '#ffc84a'), gravity: 0 })
+    }
   }
 
   private inhaleFx(on: boolean, x: number, z: number, dt: number) {
@@ -400,7 +494,7 @@ export class View {
     this.vortex.scale.set(0.6 + 0.4 * this.suck, 0.5 + 0.3 * this.suck, 0.55 + 0.45 * this.suck)
     if (!on) return
     // Loose grass and dust rushing in.
-    for (this.streak += dt * 34; this.streak > 1 && this.particles.length < 150; this.streak--) {
+    for (this.streak += dt * 34; this.streak > 1 && this.particles.length < MAX_PARTICLES - 10; this.streak--) {
       const a = this.shownFacing + (Math.random() - 0.5) * 1.15, d = 2 + Math.random() * 3.4
       this.particles.push({ p: new Vector3(x + Math.sin(a) * d, 0.1 + Math.random() * 0.9, z + Math.cos(a) * d), v: new Vector3(), life: 0.7, max: 0.7, size: 0.045 + Math.random() * 0.05, color: new Color(['#ffffff', '#c9f27a', '#8fe05a', '#e8fff6'][Math.floor(Math.random() * 4)]), gravity: 0, sucked: true })
     }
@@ -455,15 +549,15 @@ export class View {
     this.kindAt.copy(this.focus)
     const small = { high: 27, medium: 22, low: 16 }[this.quality]
     for (const k of this.kinds) {
-      const kind = k.props[0].kind, r = LANDMARKS.has(kind) ? 1e3 : kind === 'grass' || kind === 'flowers' ? small : VIEW_RADIUS
-      const skip = this.quality === 'low' && kind === 'grass' ? 2 : 1
+      const kind = k.props[0].kind, r = LANDMARKS.has(kind) ? 1e3 : TINY.has(kind) ? small : VIEW_RADIUS
+      const skip = this.quality === 'low' && (kind === 'grass' || kind === 'plume') ? 2 : 1
       let n = 0
       k.props.forEach((p, i) => {
         if (i % skip || Math.abs(p.x - this.focus.x) > r || Math.abs(p.z - (this.focus.z - 4)) > r) return
         for (const im of k.inst) im.setMatrixAt(n, k.mats[i])
         n++
       })
-      for (const im of k.inst) { im.count = n; im.visible = n > 0; im.instanceMatrix.needsUpdate = true }
+      for (const im of k.inst) { im.count = n; im.visible = n > 0; im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, n * 16); im.instanceMatrix.needsUpdate = n > 0 }
     }
   }
 

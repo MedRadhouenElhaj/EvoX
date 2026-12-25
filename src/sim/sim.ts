@@ -1,6 +1,6 @@
 import { ABILITIES, BALANCE as B, SIGNATURE, type AbilityId } from '../data/balance'
 import { FORMS, type Diet, type FormId } from '../data/forms'
-import { BOAR, ELDER, ELDERS, ORDINARY, SPECIES, type SpeciesId } from '../data/species'
+import { BOAR, ELDER, ELDERS, HUNTERS, ORDINARY, SPECIES, type SpeciesId } from '../data/species'
 import { MAP, dist, inArena, inHollow, rng, waterAt, type Vec, type Water } from '../data/world'
 import { MUTATION, type MutationId } from '../data/mutations'
 import { findPath, isFree, lineClear, moveBody } from './nav'
@@ -10,7 +10,7 @@ export interface Input { x: number; z: number; attack: boolean; ability: boolean
 export const NO_INPUT: Input = { x: 0, z: 0, attack: false, ability: false }
 
 export type Life = 'alive' | 'remains' | 'consumed'
-export type Mood = 'idle' | 'wander' | 'flee' | 'pursue' | 'windup' | 'recover' | 'return' | 'charge-windup' | 'charge' | 'stomp-windup' | 'leap-windup' | 'leap'
+export type Mood = 'idle' | 'wander' | 'flee' | 'pursue' | 'windup' | 'recover' | 'return' | 'charge-windup' | 'charge' | 'stomp-windup' | 'leap-windup' | 'leap' | 'cast-windup' | 'cast' | 'lunge'
 
 export interface Creature extends Vec {
   id: number
@@ -26,7 +26,8 @@ export interface Creature extends Vec {
   target: Vec | null
   path: Vec[]
   repath: number
-  venom: { left: number; dps: number; slow: number } | null
+  /** Venom or fire, wounding over time. */
+  venom: { left: number; dps: number; slow: number; burn?: boolean } | null
   moving: boolean
   hurtAt: number
   /** Last moment an inhale had hold of it. */
@@ -34,6 +35,8 @@ export interface Creature extends Vec {
   /** Elders only: jumps left in this chain, and broods called. */
   leap?: { from: Vec; to: Vec; t: number; chain: number }
   brood?: number
+  /** Casts left in this volley. */
+  casts?: number
   /** Boar and charging elders. */
   charge?: { dx: number; dz: number; left: number; hit: boolean; chain: number }
   hop?: number
@@ -41,14 +44,21 @@ export interface Creature extends Vec {
 
 export interface Projectile extends Vec { id: number; dx: number; dz: number; left: number; stage: 0 | 1 | 2 }
 
+/** Friendly whirlwind. Orbiting ones circle the player instead of travelling. */
+export interface Tornado extends Vec { id: number; dx: number; dz: number; left: number; stage: 0 | 1 | 2; orbit: number | null; next: Map<number, number> }
+/** Ground about to erupt. */
+export interface Eruption extends Vec { id: number; t: number }
+/** Enemy wind blade. */
+export interface Blade extends Vec { id: number; dx: number; dz: number; left: number }
+
 export type SimEvent =
-  | { type: 'swing' } | { type: 'gulp'; id: number; x: number; z: number } | { type: 'hit'; id: number; x: number; z: number; amount: number; poison?: boolean }
+  | { type: 'swing' } | { type: 'gulp'; id: number; x: number; z: number } | { type: 'hit'; id: number; x: number; z: number; amount: number; poison?: boolean; burn?: boolean }
   | { type: 'hurt'; amount: number; x: number; z: number } | { type: 'kill'; id: number; species: SpeciesId }
   | { type: 'consume'; species: SpeciesId; diet: Diet | null; biomass: number; heal: number; x: number; z: number }
   | { type: 'unlock'; form: FormId } | { type: 'learn'; id: MutationId } | { type: 'evolve'; form: FormId } | { type: 'death'; lost: number } | { type: 'respawn' }
-  | { type: 'ability'; id: 'charge' | 'leap' | 'venom' } | { type: 'ability-rejected'; reason: 'landing' } | { type: 'land'; x: number; z: number; radius: number }
+  | { type: 'ability'; id: AbilityId } | { type: 'ability-rejected'; reason: 'landing' } | { type: 'land'; x: number; z: number; radius: number }
   | { type: 'venom-hit'; x: number; z: number } | { type: 'deep-water' } | { type: 'stomp'; x: number; z: number; radius: number }
-  | { type: 'boar-wake' } | { type: 'boar-reset' } | { type: 'boar-crash' } | { type: 'victory' } | { type: 'elder-wake'; species: SpeciesId } | { type: 'elder-reset'; species: SpeciesId } | { type: 'elder-crash'; x: number; z: number } | { type: 'elder-eaten'; species: SpeciesId; left: number } | { type: 'brood'; x: number; z: number } | { type: 'enemy-attack'; id: number } | { type: 'save' }
+  | { type: 'boar-wake' } | { type: 'boar-reset' } | { type: 'boar-crash' } | { type: 'victory' } | { type: 'elder-wake'; species: SpeciesId } | { type: 'elder-reset'; species: SpeciesId } | { type: 'elder-crash'; x: number; z: number } | { type: 'elder-eaten'; species: SpeciesId; left: number } | { type: 'brood'; x: number; z: number } | { type: 'erupt'; x: number; z: number } | { type: 'volley'; x: number; z: number } | { type: 'enemy-attack'; id: number } | { type: 'save' }
 
 type Action =
   | { kind: 'charge'; dx: number; dz: number; left: number; hit: Set<number> }
@@ -63,10 +73,13 @@ export class Sim {
   events: SimEvent[] = []
   creatures: Creature[] = []
   projectiles: Projectile[] = []
+  tornados: Tornado[] = []
+  eruptions: Eruption[] = []
+  blades: Blade[] = []
   progress: Progress
   player = {
     x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, moving: false, water: 'land' as Water,
-    attackCd: 0, pendingHit: 0, held: 0, inhaling: false, /** Mouth full after a gulp: no biting or inhaling. */ swallow: 0, abilityCd: 0, ability2Cd: 0, /** Apex leap: a second jump is ready. */ again: false, action: null as Action | null, deadFor: 0, consuming: null as { id: number; t: number } | null,
+    attackCd: 0, pendingHit: 0, held: 0, inhaling: false, /** Mouth full after a gulp: no biting or inhaling. */ swallow: 0, abilityCd: 0, ability2Cd: 0, /** Apex leap: a second jump is ready. */ again: false, action: null as Action | null, /** Fire breath in progress. */ flame: null as { t: number; hit: Set<number> } | null, deadFor: 0, consuming: null as { id: number; t: number } | null,
   }
   private respawns: { species: SpeciesId; home: number; t: number }[] = []
   private lastCombat = -99
@@ -108,7 +121,8 @@ export class Sim {
     if (block) return block
     this.player.abilityCd = this.player.ability2Cd = 0
     this.player.again = false
-    this.player.action = null
+    this.player.action = this.player.flame = null
+    this.tornados = []
     this.emit({ type: 'evolve', form: id })
     this.emit({ type: 'save' })
     return null
@@ -136,6 +150,9 @@ export class Sim {
     this.stepPlayer(dt, input)
     for (const c of this.creatures) if (c.life === 'alive') this.stepCreature(c, dt)
     this.stepProjectiles(dt)
+    this.stepFlame(dt)
+    this.stepTornados(dt)
+    this.stepHazards(dt)
     this.stepRemains(dt)
     this.stepConsume(dt)
     this.stepRespawns(dt)
@@ -166,8 +183,8 @@ export class Sim {
     p.moving = len > 0.15
     if (p.moving) {
       const k = Math.min(1, len), f = this.form
-      const speed = p.water === 'land' ? B.player.speed * (this.has('spring') ? MUTATION.speed : 1) : f.canSwim ? f.swimSpeed : B.player.speed * B.player.shallowFactor
-      const drag = p.inhaling ? B.inhale.moveFactor : 1
+      const speed = p.water === 'land' || f.flies ? B.player.speed * f.pace * (this.has('spring') ? MUTATION.speed : 1) : f.canSwim ? f.swimSpeed : B.player.speed * B.player.shallowFactor
+      const drag = p.inhaling ? B.inhale.moveFactor : p.flame ? 0.6 : 1
       p.facing = turn(p.facing, Math.atan2(input.x, input.z), 14 * dt)
       const hit = moveBody(p, (input.x / len) * k * speed * drag * dt, (input.z / len) * k * speed * drag * dt, B.player.radius, f.canSwim)
       if (hit === 'deep' && this.time - this.lastDeepNote > 4) { this.lastDeepNote = this.time; this.emit({ type: 'deep-water' }) }
@@ -299,6 +316,14 @@ export class Sim {
       }
       p.action = { kind: 'leap', from: { x: p.x, z: p.z }, to: { x: to.x, z: to.z }, t: 0 }
       if (s === 2) { p.again = !p.again; if (p.again) wait = ABILITIES.leap[2].duration + SIGNATURE.secondLeap }
+    } else if (id === 'flame') {
+      const t = this.nearest(ABILITIES.flame[s].range, 1)
+      if (t && s < 2) p.facing = angleTo(p, t)
+      p.flame = { t: 0, hit: new Set() }
+    } else if (id === 'gust') {
+      const a = ABILITIES.gust[s], t = this.nearest(a.distance, 0.9), ang = t && s < 2 ? angleTo(p, t) : p.facing
+      if (s === 2) for (const o of [0, Math.PI]) this.tornados.push({ id: this.nextId++, x: p.x, z: p.z, dx: 0, dz: 0, left: a.distance, stage: s, orbit: ang + o, next: new Map() })
+      else { p.facing = ang; this.tornados.push({ id: this.nextId++, x: p.x + Math.sin(ang) * 0.8, z: p.z + Math.cos(ang) * 0.8, dx: Math.sin(ang), dz: Math.cos(ang), left: a.distance, stage: s, orbit: null, next: new Map() }) }
     } else {
       const a = ABILITIES.venom[s], t = this.nearest(a.range, a.halfCone), ang = t ? angleTo(p, t) : p.facing
       p.facing = ang
@@ -308,10 +333,81 @@ export class Sim {
     this.emit({ type: 'ability', id })
   }
 
-  /** Damage from a charge or leap; some hybrids poison with it. */
+  /** Damage from a branch ability; hybrids leave venom or fire with it. */
   private strike(c: Creature, amount: number) {
-    if (this.form.infused && c.life === 'alive') { const v = ABILITIES.venom[this.form.tier]; c.venom = { left: v.duration, dps: v.dps, slow: v.slow } }
-    this.damage(c, amount)
+    const f = this.form
+    if (f.infuse === 'venom') { const v = ABILITIES.venom[f.tier]; this.afflict(c, { left: v.duration, dps: v.dps, slow: v.slow }) }
+    else if (f.infuse === 'burn') { const v = ABILITIES.flame[f.tier]; this.afflict(c, { left: v.duration, dps: v.dps, slow: 0, burn: true }) }
+    this.damage(c, amount * f.power)
+  }
+  /** Refreshes, never stacks: the stronger wound wins. */
+  private afflict(c: Creature, v: NonNullable<Creature['venom']>) {
+    if (c.life !== 'alive') return
+    if (c.venom && c.venom.dps > v.dps) c.venom.left = Math.max(c.venom.left, v.left)
+    else c.venom = v
+  }
+
+  private stepFlame(dt: number) {
+    const p = this.player, fl = p.flame, f = this.form
+    if (!fl) return
+    if (!p.alive || p.action) { p.flame = null; return }
+    const a = ABILITIES.flame[f.tier], hex = f.infuse === 'venom', reach = a.range * Math.min(1, (fl.t += dt) / (a.time * 0.6))
+    for (const c of [...this.creatures]) {
+      if (c.life !== 'alive' || fl.hit.has(c.id)) continue
+      const gap = dist(p, c) - SPECIES[c.species].radius
+      if (gap > reach || (gap > 0.6 && Math.abs(wrap(angleTo(p, c) - p.facing)) > a.halfCone)) continue
+      fl.hit.add(c.id)
+      this.afflict(c, { left: a.duration, dps: a.dps * (hex ? SIGNATURE.hex : 1), slow: hex ? ABILITIES.venom[f.tier].slow : 0, burn: true })
+      this.damage(c, a.damage * f.power)
+    }
+    if (fl.t >= a.time) p.flame = null
+  }
+
+  private stepTornados(dt: number) {
+    const p = this.player
+    if (!p.alive) this.tornados = []
+    this.tornados = this.tornados.filter(w => {
+      const a = ABILITIES.gust[w.stage]
+      let step = a.speed * dt
+      if (w.orbit !== null) {
+        // Seconds of life rather than metres.
+        w.orbit += a.speed * dt
+        w.left -= dt
+        const r = 1.9 * Math.min(1, (a.distance - w.left) * 2.5)
+        w.x = p.x + Math.sin(w.orbit) * r; w.z = p.z + Math.cos(w.orbit) * r
+      }
+      for (const c of [...this.creatures]) {
+        const d = SPECIES[c.species], gap = dist(w, c)
+        if (c.life !== 'alive' || gap > a.radius + d.radius) continue
+        const boss = c.species === 'boar' || !!d.elder
+        if (boss) step *= 0.45
+        else if (gap > 0.2) { const g = angleTo(c, w), m = Math.min(gap, a.drag * dt); moveBody(c, Math.sin(g) * m + w.dx * step * 0.8, Math.cos(g) * m + w.dz * step * 0.8, d.radius, d.swims, true) }
+        if (this.time < (w.next.get(c.id) ?? 0)) continue
+        w.next.set(c.id, this.time + a.tick)
+        this.strike(c, a.damage)
+      }
+      if (w.orbit !== null) return w.left > 0
+      w.x += w.dx * step; w.z += w.dz * step; w.left -= step
+      return w.left > 0 && isFree(w.x, w.z, 0.2, true)
+    })
+  }
+
+  /** Elder attacks that outlive the moment they were thrown. */
+  private stepHazards(dt: number) {
+    const p = this.player, E = ELDER.erupt, V = ELDER.volley
+    this.eruptions = this.eruptions.filter(e => {
+      if ((e.t -= dt) > 0) return true
+      this.emit({ type: 'erupt', x: e.x, z: e.z })
+      if (dist(e, p) < E.radius + B.player.radius * 0.5) this.hurtPlayer(E.damage, e)
+      return false
+    })
+    this.blades = this.blades.filter(b => {
+      const d = V.speed * dt
+      b.x += b.dx * d; b.z += b.dz * d; b.left -= d
+      if (p.alive && dist(b, p) < V.radius + B.player.radius * 0.8 && !(p.action?.kind === 'leap' && p.y > 0.7)) { this.hurtPlayer(V.damage, b); return false }
+      return b.left > 0 && isFree(b.x, b.z, 0.1, true)
+    })
+    if (!p.alive) this.eruptions = this.blades = []
   }
 
   private stepAction(dt: number) {
@@ -333,7 +429,7 @@ export class Sim {
       if (s === 2) {
         const w = SIGNATURE.shockwave
         this.emit({ type: 'land', x: p.x, z: p.z, radius: w.radius })
-        for (const c of this.creatures) if (c.life === 'alive' && dist(p, c) < w.radius + SPECIES[c.species].radius) this.damage(c, w.damage)
+        for (const c of this.creatures) if (c.life === 'alive' && dist(p, c) < w.radius + SPECIES[c.species].radius) this.damage(c, w.damage * f.power)
       }
       return
     }
@@ -360,13 +456,14 @@ export class Sim {
     if (this.progress.health > 0) return
     p.alive = false
     p.deadFor = 0
-    p.action = null
+    p.action = p.flame = null
     p.pendingHit = 0
     p.consuming = null
     p.y = 0
     const lost = applyDeath(this.progress)
     this.emit({ type: 'death', lost })
     this.emit({ type: 'save' })
+    this.eruptions = this.blades = []
     this.resetBoar()
   }
 
@@ -374,6 +471,7 @@ export class Sim {
     Object.assign(this.player, { x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, deadFor: 0, attackCd: 0, abilityCd: 0, ability2Cd: 0, again: false, water: 'land' })
     this.lastCombat = -99
     this.projectiles = []
+    this.tornados = []
     for (const c of this.creatures) if (c.life === 'alive' && this.hunting(c)) this.setMood(c, 'return')
     this.emit({ type: 'respawn' })
     this.emit({ type: 'save' })
@@ -388,7 +486,7 @@ export class Sim {
     c.health -= amount
     this.lastCombat = this.time
     if (!poison) c.hurtAt = this.time
-    this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount, poison })
+    this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount, poison, burn: poison && c.venom?.burn })
     if (c.health > 0) {
       const d = SPECIES[c.species]
       if (d.hostile) { if (c.species !== 'boar' && !this.hunting(c) && !this.safe) this.setMood(c, 'pursue') }
@@ -403,6 +501,7 @@ export class Sim {
     c.health = 0
     c.life = 'remains'
     c.deadFor = 0
+    if (SPECIES[c.species].elder) this.eruptions = this.blades = []
     c.venom = null
     c.moving = false
     c.charge = undefined
@@ -447,7 +546,7 @@ export class Sim {
     g.health = Math.min(this.maxHealth, g.health + d.heal)
     g.biomass += d.biomass
     if (d.diet) g.diet[d.diet]++
-    if (c.species === 'mantis') g.mantis++
+    if (HUNTERS.includes(c.species)) g.mantis++
     if (d.elder && !g.elders.includes(d.elder)) { g.elders.push(d.elder); this.emit({ type: 'elder-eaten', species: c.species, left: this.brambles }) }
     this.emit({ type: 'consume', species: c.species, diet: d.diet, biomass: d.biomass, heal: g.health - before, x: c.x, z: c.z })
     for (const form of refreshUnlocks(g)) this.emit({ type: 'unlock', form })
@@ -472,8 +571,8 @@ export class Sim {
       for (const c of this.creatures) {
         if (c.life !== 'alive' || dist(b, c) > SPECIES[c.species].radius + 0.35) continue
         // Refresh, never stack.
-        c.venom = { left: a.duration, dps: a.dps, slow: a.slow }
-        this.damage(c, a.hit)
+        this.afflict(c, { left: a.duration, dps: a.dps, slow: a.slow })
+        this.damage(c, a.hit * this.form.power)
         this.emit({ type: 'venom-hit', x: b.x, z: b.z })
         return false
       }
@@ -495,7 +594,7 @@ export class Sim {
       c.health -= dps * tick
       this.lastCombat = this.time
       // Numbers appear twice a second; damage itself is continuous.
-      if (Math.floor((v.left + tick) * 2 + 1e-6) !== before) this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount: dps / 2, poison: true })
+      if (Math.floor((v.left + tick) * 2 + 1e-6) !== before) this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount: dps / 2, poison: true, burn: v.burn })
       if (c.health <= 0) { c.health = 1e-9; this.damage(c, 1, true); return }
       if (v.left <= 0) c.venom = null
     }
@@ -506,7 +605,7 @@ export class Sim {
     if (c.species === 'boar') this.stepBoar(c, dt, slow)
     else if (SPECIES[c.species].elder) this.stepElder(c, dt, slow)
     else if (c.species === 'frog') this.stepFrog(c, dt, slow)
-    else if (c.species === 'beetle') this.stepBeetle(c, dt, slow)
+    else if (!SPECIES[c.species].hostile) this.stepGrazer(c, dt, slow)
     else this.stepHunter(c, dt, slow)
   }
 
@@ -538,17 +637,17 @@ export class Sim {
     else this.walk(c, c.target, d.speed * slow, dt)
   }
 
-  private stepBeetle(c: Creature, dt: number, slow: number) {
-    const d = SPECIES.beetle, p = this.player
+  private stepGrazer(c: Creature, dt: number, slow: number) {
+    const d = SPECIES[c.species], p = this.player, b = d.bolt ?? { run: 2.4, rest: 1.1 }
     if (c.mood === 'flee') {
-      if (c.t <= 0) { if (dist(c, p) > d.sense || c.t < -1.1) this.setMood(c, 'idle', 0.4); return }
+      if (c.t <= 0) { if (dist(c, p) > d.sense || c.t < -b.rest) this.setMood(c, 'idle', 0.4); return }
       c.target ??= this.fleePoint(c, 7)
       if (dist(c, c.target) < 0.6) c.target = this.fleePoint(c, 7)
       this.walk(c, c.target, d.fleeSpeed * slow, dt)
       return
     }
     // Bold until approached closely, then runs in bursts.
-    if (p.alive && dist(c, p) < d.sense * 0.6) this.setMood(c, 'flee', 2.4)
+    if (p.alive && dist(c, p) < d.sense * 0.6) this.setMood(c, 'flee', b.run)
     else this.wander(c, dt, slow)
   }
 
@@ -610,9 +709,21 @@ export class Sim {
         // Tracks loosely at first, then commits.
         if (c.t > at.windup * 0.45) c.facing = turn(c.facing, angleTo(c, p), 5 * dt)
         if (c.t > 0) return
+        if (at.lunge) { c.charge = { dx: Math.sin(c.facing), dz: Math.cos(c.facing), left: at.lunge, hit: false, chain: 0 }; return this.setMood(c, 'lunge', 1) }
         if (gap < at.range && Math.abs(wrap(angleTo(c, p) - c.facing)) < at.halfArc) this.hurtPlayer(at.damage, c)
         this.setMood(c, 'recover', at.recover)
         return
+      case 'lunge': {
+        const l = c.charge!, step = Math.min(l.left, 14 * dt)
+        const wall = moveBody(c, l.dx * step, l.dz * step, d.radius, d.swims, true)
+        l.left -= step
+        c.moving = true
+        if (!l.hit && gap < 0.1) { l.hit = true; this.hurtPlayer(at.damage, c) }
+        if (l.left > 1e-3 && !wall) return
+        c.charge = undefined
+        this.setMood(c, 'recover', at.recover)
+        return
+      }
       case 'recover':
         if (c.t <= 0) this.setMood(c, 'pursue')
         return
@@ -631,17 +742,20 @@ export class Sim {
   private stepElder(c: Creature, dt: number, slow: number) {
     const p = this.player, d = SPECIES[c.species], L = ELDER.leap, angry = c.health < d.health * ELDER.angryAt
     const gap = dist(c, p) - d.radius - B.player.radius
-    const C = c.species === 'croaker' ? null : ELDER.charge[c.species as 'cinderback' | 'broodmother']
+    const C = c.species === 'cinderback' || c.species === 'broodmother' ? ELDER.charge[c.species] : null
+    const K = c.species === 'magmaw' ? ELDER.erupt : c.species === 'stormwing' ? ELDER.volley : null
     const rest = () => this.setMood(c, 'pursue', ELDER.approach.min + this.rand() * (ELDER.approach.max - ELDER.approach.min))
     if (this.hunting(c) && c.mood !== 'leap' && (!p.alive || this.safe || p.water === 'deep' || dist(p, c.home) > d.leash)) {
       c.leap = c.charge = undefined
+      this.eruptions = this.blades = []
       this.setMood(c, 'return', 14)
       if (p.alive) this.emit({ type: 'elder-reset', species: c.species })
     }
     switch (c.mood) {
       case 'pursue': {
-        if (c.t > 0) { if (gap > 0.4) this.walk(c, p, d.speed * slow, dt); return }
+        if (c.t > 0) { if (gap > (c.species === 'stormwing' ? ELDER.volley.keep : 0.4)) this.walk(c, p, d.speed * slow, dt); return }
         c.facing = angleTo(c, p)
+        if (K) { c.casts = angry ? K.angry : K.count; return this.setMood(c, 'cast-windup', K.windup) }
         if (!C) { c.leap = { from: { x: c.x, z: c.z }, to: { x: p.x, z: p.z }, t: 0, chain: angry ? 2 : 1 }; return this.setMood(c, 'leap-windup', L.windup) }
         if (c.species === 'broodmother') {
           const n = c.brood ?? 0, N = ELDER.brood
@@ -668,6 +782,19 @@ export class Sim {
         else if (ch.chain > 0) { ch.chain--; return this.setMood(c, 'charge-windup', C!.windup) }
         c.charge = undefined
         return this.setMood(c, 'recover', crash ? C!.crashRecover : C!.recover)
+      }
+      case 'cast-windup': case 'cast': {
+        c.facing = turn(c.facing, angleTo(c, p), 5 * dt)
+        if (c.species === 'stormwing' && gap < ELDER.volley.keep) {
+          // Backs off, sliding toward the middle of the den so it never ends up against a wall.
+          const away = angleTo(p, c), mid = angleTo(c, c.home), pull = Math.min(1, dist(c, c.home) / 6), m = 6 * slow * dt
+          moveBody(c, (Math.sin(away) + Math.sin(mid) * pull) * m, (Math.cos(away) + Math.cos(mid) * pull) * m, d.radius, true, true)
+          c.moving = true
+        }
+        if (c.t > 0) return
+        this.cast(c)
+        c.casts!--
+        return this.setMood(c, c.casts! > 0 ? 'cast' : 'recover', c.casts! > 0 ? K!.gap : K!.recover)
       }
       case 'leap-windup': {
         const l = c.leap!
@@ -718,6 +845,15 @@ export class Sim {
       if (isFree(q.x, q.z, r, false) && !inHollow(q, 1.5)) return q
     }
     return { x: c.x, z: c.z }
+  }
+
+  private cast(c: Creature) {
+    const p = this.player, V = ELDER.volley
+    if (c.species === 'magmaw') { this.eruptions.push({ id: this.nextId++, x: p.x, z: p.z, t: ELDER.erupt.fuse }); return }
+    // Alternate volleys are shifted by half a gap, so standing still never works twice.
+    const a = angleTo(c, p), shift = c.casts! % 2 ? 0.5 : 0
+    for (let i = 0; i < V.blades; i++) { const o = a + (i - (V.blades - 1) / 2 + shift) * V.spread; this.blades.push({ id: this.nextId++, x: c.x + Math.sin(o) * 0.9, z: c.z + Math.cos(o) * 0.9, dx: Math.sin(o), dz: Math.cos(o), left: V.range }) }
+    this.emit({ type: 'volley', x: c.x, z: c.z })
   }
 
   private callBrood(c: Creature) {

@@ -2,7 +2,7 @@ import { DIETS, FORMS, FORM_IDS, type FormId } from '../data/forms'
 import { MUTATION_IDS } from '../data/mutations'
 import { learned, maxHealth, newProgress, refreshUnlocks, slots, type Progress } from '../sim/progression'
 
-export const SAVE_VERSION = 4
+export const SAVE_VERSION = 5
 export const SAVE_KEY = 'evox.save'
 export const BACKUP_KEY = 'evox.save.unreadable'
 
@@ -29,6 +29,8 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
   2: d => ({ ...d, version: 3, progress: { ...(d.progress as Raw), elders: [] } }),
   // Version 3 predates mutations, hybrids and apex forms.
   3: d => ({ ...d, version: 4, progress: { ...(d.progress as Raw), mantis: 0, mutations: [] } }),
+  // Version 4 predates Ember Flats and Gale Heights.
+  4: d => ({ ...d, version: 5, progress: { ...(d.progress as Raw), diet: { ...((d.progress as Raw).diet as Raw), salamander: 0, moth: 0 } } }),
 }
 
 const obj = (v: unknown, what: string): Raw => {

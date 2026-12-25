@@ -152,7 +152,9 @@ function adapt(real: number, stop: boolean) {
 }
 
 async function boot() {
-  const bar = ui.loading(), failed = await assets.load(bar)
+  const r = store.load()
+  if (r.kind === 'ok') { settings = r.data.settings; taught = r.data.taught; sim = new Sim(r.data.progress, Date.now()) }
+  const bar = ui.loading(), failed = await assets.load(bar, ['slime', sim.progress.form])
   if (failed.length) {
     ui.dialog('Some of the woodland did not load', `Missing: ${failed.join(', ')}. Check your connection and try again. Your saved progress is not affected.`, [{ label: 'Try again', kind: 'main', act: () => void boot() }])
     return
@@ -173,13 +175,12 @@ async function boot() {
   controls.bindButton(ui.ability, 'ability')
   controls.bindButton(ui.ability2, 'ability2')
 
-  const r = store.load()
-  if (r.kind === 'ok') { settings = r.data.settings; taught = r.data.taught; sim = new Sim(r.data.progress, Date.now()) }
   applySettings()
   view.snapshot(sim)
   if (r.kind === 'unreadable') recovery(r.raw, r.reason)
   else showTitle(r.kind === 'ok')
   requestAnimationFrame(t => { last = t; frame(t) })
+  void assets.rest()
 }
 
 function recovery(raw: string, reason: string) {

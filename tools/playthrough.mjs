@@ -1,9 +1,9 @@
 // Plays whole runs in real Chrome through real input events. Usage: node tools/playthrough.mjs [shots dir]
 import { chromium, devices } from '@playwright/test'
 const shots = process.argv[2]
-const runs = [['beetle', 'armored1', 'armored2', 'keys'], ['frog', 'amphibious1', 'amphibious2', 'touch'], ['spider', 'venomous1', 'venomous2', 'keys']]
+const runs = [['phoenix', ['ember1', 'winged1', 'cinderwing', 'cinderwing3'], 'keys'], ['bulwark', ['armored1', 'amphibious1', 'tideshell', 'tideshell3'], 'touch'], ['tempest', ['winged1', 'winged2', 'winged3'], 'keys']]
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] })
-const results = await Promise.all(runs.map(async ([diet, one, two, mode]) => {
+const results = await Promise.all(runs.map(async ([diet, goals, mode]) => {
   const { defaultBrowserType, ...phone } = devices['iPhone 14 landscape']
   const c = await b.newContext(mode === 'touch' ? phone : { viewport: { width: 1100, height: 660 } }), p = await c.newPage(), errors = []
   p.on('console', m => m.type() === 'error' && errors.push(m.text())); p.on('pageerror', e => errors.push(e.message))
@@ -14,18 +14,19 @@ const results = await Promise.all(runs.map(async ([diet, one, two, mode]) => {
     window.want = null; window.deaths = 0
     // The bot may only ask to evolve; the click happens in the real menu.
     const eyes = Object.create(sim, { evolve: { value: id => { window.want = id } } })
-    const bot = new RunBot(eyes, ...a)
+    const bot = new RunBot(eyes, a)
     window.think = () => { window.want = null; const i = bot.input(); return { ...i, want: window.want, won: sim.progress.victory, time: sim.time, form: sim.progress.form, open: __evox.ui.open } }
-  }, [diet, one, two])
+  }, goals)
   const cdp = await c.newCDPSession(p), held = new Set(), box = async s => { const r = await p.locator(s).boundingBox(); return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 } }
   const S = { x: 130, y: p.viewportSize().height - 90 }, atk = mode === 'touch' ? await box('.act.attack') : null
-  let abil = null, down = [], ended = 'timeout', form = 'slime', t = {}, stuck = 0
+  let abil = null, abil2 = null, down = [], ended = 'timeout', form = 'slime', t = {}, stuck = 0
   const key = async (k, on) => { if (on === held.has(k)) return; on ? held.add(k) : held.delete(k); await (on ? p.keyboard.down(k) : p.keyboard.up(k)) }
   const fingers = async i => {
     const next = []
     if (Math.hypot(i.x, i.z) > 0.1) { const l = Math.max(1, Math.hypot(i.x, i.z)); next.push({ id: 1, x: S.x + (i.x / l) * 52, y: S.y + (i.z / l) * 52 }) }
     if (i.attack) next.push({ id: 2, ...atk })
     if (i.ability && abil) next.push({ id: 3, ...abil })
+    if (i.ability2 && abil2) next.push({ id: 4, ...abil2 })
     const same = next.length === down.length && next.every(n => down.some(d => d.id === n.id))
     if (same) { if (next.length) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: next }) }
     else {
@@ -45,12 +46,13 @@ const results = await Promise.all(runs.map(async ([diet, one, two, mode]) => {
       const btn = p.locator('.evolve-btn'); if (!(await btn.isVisible())) { stuck ||= Date.now(); if (Date.now() - stuck > 20000) { ended = 'STUCK: no Evolve button'; break } continue }
       stuck = 0
       mode === 'touch' ? await btn.tap() : await btn.click()
+      if (/^[a-z]+3?$/.test(i.want) && !/^(armored|amphibious|venomous|ember|winged)/.test(i.want)) { const tab = p.getByRole('tab', { name: 'Hybrids' }); mode === 'touch' ? await tab.tap() : await tab.click() }
       const f = p.locator(`[data-form=${i.want}] button`); mode === 'touch' ? await f.tap() : await f.click()
-      await p.waitForTimeout(500); form = i.want; abil = await box('.act.ability').catch(() => null)
+      await p.waitForTimeout(500); form = i.want; abil = await box('.act.ability').catch(() => null); abil2 = (await p.locator('.act.second').isVisible()) ? await box('.act.second') : null
       console.log(`${diet}: evolved to ${i.want} at ${(i.time / 60).toFixed(1)} min`); continue
     }
     if (mode === 'touch') await fingers(i)
-    else { await key('w', i.z < -0.38); await key('s', i.z > 0.38); await key('a', i.x < -0.38); await key('d', i.x > 0.38); await key('Space', i.attack); await key('e', i.ability) }
+    else { await key('w', i.z < -0.38); await key('s', i.z > 0.38); await key('a', i.x < -0.38); await key('d', i.x > 0.38); await key('Space', i.attack); await key('e', i.ability); await key('r', !!i.ability2) }
     await p.waitForTimeout(35)
   }
   await release()

@@ -1,7 +1,7 @@
 // Measures real frame times, draw calls and transfer in the installed Chrome. Run with nothing else busy.
 import { chromium } from '@playwright/test'
 import os from 'node:os'
-const spots = { hollow: [0, 32], grove: [-21, 22], pond: [16, 8], thicket: [-27, -9], rocks: [22, -14], arena: [2, -26] }
+const spots = { hollow: [0, 32], haven: [0, -28], grove: [-34, 36], pond: [24, 12], thicket: [-42, -6], rocks: [28, -14], meadow: [4, 62], ember: [54, -42], gale: [-50, -48], arena: [2, -62] }
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] })
 const p = await (await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage()
 await p.goto('http://127.0.0.1:5199')
@@ -16,7 +16,7 @@ for (const q of ['high', 'low']) {
       const keep = setInterval(() => (e.sim.progress.health = 100), 100)
       await new Promise(r => setTimeout(r, 500))
       const d = []; let calls = 0, last = performance.now()
-      while (d.length < 180) { await new Promise(requestAnimationFrame); const t = performance.now(); d.push(t - last); last = t; calls = Math.max(calls, e.view.renderer.info.render.calls) }
+      while (d.length < 120) { await new Promise(requestAnimationFrame); const t = performance.now(); d.push(t - last); last = t; calls = Math.max(calls, e.view.renderer.info.render.calls) }
       clearInterval(keep); d.sort((a, b) => a - b)
       return { avg: d.reduce((a, b) => a + b) / d.length, p95: d[Math.floor(d.length * 0.95)], calls, tris: e.view.renderer.info.render.triangles }
     }, [x, z])

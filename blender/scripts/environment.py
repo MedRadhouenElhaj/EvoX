@@ -233,6 +233,80 @@ def landmarks():
     me.object('bones')
 
 
+def regions():
+    # Ember Flats
+    me = Mesh()
+    bark = grad('#120c10', '#4a3236', 0, 2.6)
+    me.tube([(0, 0, -.1), (.05, 0, .9), (-.12, .05, 1.8), (.1, 0, 2.7)], [.27, .19, .13, .02], bark, seg=7)
+    for a, z, k in ((.4, 1.0, .9), (2.3, 1.35, .8), (4.2, 1.6, .7), (5.4, 1.95, .5)):
+        c, s = math.cos(a), math.sin(a)
+        me.tube([(0, 0, z), (c * k * .55, s * k * .55, z + .3), (c * k, s * k, z + .85)], [.1, .07, 0], bark, seg=5)
+    for i in range(5):
+        a, z = i * 1.9, .25 + i * .32
+        me.ico('#ff8a1f', (math.cos(a) * .2, math.sin(a) * .2, z), (.06, .06, .12), sub=1, mat='gloss')
+    me.object('charred')
+    me = Mesh()
+    n = 11
+    vs, fs = [], []
+    prof = [(1.15, -.1), (.86, .3), (.6, .72), (.44, .95), (.3, .8)]
+    for j, (r, z) in enumerate(prof):
+        for k in range(n):
+            a = 2 * math.pi * k / n
+            q = r * (1 + .12 * math.sin(k * 2.7 + j))
+            vs.append(V((math.cos(a) * q, math.sin(a) * q, z)))
+    for j in range(len(prof) - 1):
+        for k in range(n):
+            a, b = j * n + k, j * n + (k + 1) % n
+            fs.append([a, b, b + n, a + n])
+    me.add(vs, fs, lambda p: mix(rgb('#241a22'), rgb('#7a4a44'), p.z), smooth=False)
+    me.ball('#ffb52e', (0, 0, .78), (.34, .34, .08), seg=11, ring=4, mat='gloss')
+    for i in range(4):
+        a = i * 1.6 + .4
+        me.tube([(math.cos(a) * .42, math.sin(a) * .42, .96), (math.cos(a) * .72, math.sin(a) * .72, .55), (math.cos(a) * 1.0, math.sin(a) * 1.0, .16)], [.05, .07, .04], '#ff6a1a', seg=4, mat='gloss')
+    me.object('vent')
+    me = Mesh()
+    for i in range(6):
+        a, h = i * 1.1, .5 + .28 * ((i * 3) % 4)
+        c, s = math.cos(a) * .24, math.sin(a) * .24
+        me.tube([(c, s, -.05), (c * 1.9, s * 1.9, h * .8), (c * 2.2, s * 2.2, h)], [.14, .12, 0], grad('#a31b1b', '#ffc04a', 0, 1.1), seg=5, smooth=False, mat='gloss')
+    me.object('crystal')
+    me = Mesh()
+    rnd = random.Random(5)
+    for b in range(3):
+        a, p = b * 2.1 + .3, V((0, 0, .02))
+        for i in range(4):
+            a += rnd.uniform(-.7, .7)
+            q = p + V((math.cos(a), math.sin(a), 0)) * rnd.uniform(.35, .6)
+            me.tube([p, q], [.09 - i * .018, .072 - i * .018], '#ff7a1a', seg=4, flat=.35, mat='gloss')
+            p = q
+    me.object('crack')
+    # Gale Heights
+    me = Mesh()
+    z, x = 0, 0
+    for i, (r, h) in enumerate(((.95, .8), (.78, .75), (.86, .7), (.6, .65), (.7, .5))):
+        me.ico(lambda p, i=i: mix(rgb('#8f94b8') if i % 2 else rgb('#a7a9c9'), rgb('#f1ecff'), noise.noise(p * 2) + .45), (x, .06 * (i % 2), z + h * .5), (r, r * .9, h * .62), rot=(0, 0, i * 40), sub=2, deform=lumpy(i + 21, .3, 1.4))
+        z += h * .86
+        x += .1
+    me.ico('#d8f08a', (x - .06, 0, z + .06), (.52, .48, .16), sub=2, deform=lumpy(8, .4))
+    me.object('pillar')
+    me = Mesh()
+    for x, y, h, t in ((0, 0, .85, 0), (.26, .16, .6, .5), (-.2, .22, .48, 1)):
+        me.tube([(x, y, 0), (x + .03, y, h)], .018, '#7fae6a', seg=4)
+        for k in range(4):
+            a = k * math.pi / 2 + t
+            m = Matrix.Translation(V((x + .03, y - .02, h))) @ Euler((math.radians(-35), 0, 0)).to_matrix().to_4x4() @ Euler((0, a, 0)).to_matrix().to_4x4()
+            me.fan([(0, 0), (.05, .15), (.17, .16), (.12, .04)], .012, '#ffffff' if k % 2 else '#ffc84a', m=m)
+        me.ball('#ff8a5a', (x + .03, y - .05, h), .03, seg=6, ring=4)
+    me.object('windflower')
+    me = Mesh()
+    rnd = random.Random(9)
+    for i in range(7):
+        a, r, h = i * .9, .05 + .02 * i, rnd.uniform(.4, .75)
+        c, s = math.cos(a) * r, math.sin(a) * r
+        me.tube([(c, s, 0), (c * 2, s * 2, h * .6), (c * 3.4 + .1, s * 3.4, h)], [.02, .022, 0], grad('#a9b98a', '#fffbe6', 0, .6), seg=3)
+    me.object('plume')
+
+
 def seg_dist(x, z, path):
     best = 1e9
     for (ax, az), (bx, bz) in zip(path, path[1:]):
@@ -244,10 +318,10 @@ def seg_dist(x, z, path):
 
 def ground():
     """Colours and pond bed only. The simulation treats walkable land as flat."""
-    size, n = 66, 144
+    size, n = 101, 184
     vs, fs, cs = [], [], []
     P = MAP['pond']
-    C = {k: rgb(v) for k, v in dict(g1='#55a548', g2='#83c456', path='#d9b87a', hollow='#79cf8c', grove='#b5d84a', thicket='#6a5a8a', rock='#a9ad9a', arena='#8a5a5a', sand='#ecd9a0', deep='#1c6a8a', far='#3f9a4f').items()}
+    C = {k: rgb(v) for k, v in dict(g1='#55a548', g2='#83c456', path='#d9b87a', hollow='#79cf8c', grove='#b5d84a', thicket='#6a5a8a', rock='#a9ad9a', arena='#8a5a5a', ember='#4a3134', gale='#cfd6b8', meadow='#a8dc5a', sand='#ecd9a0', deep='#1c6a8a', far='#3f9a4f').items()}
     for j in range(n + 1):
         for i in range(n + 1):
             x, z = -size + 2 * size * i / n, -size + 2 * size * j / n
@@ -255,15 +329,15 @@ def ground():
             fine = noise.noise(V((x * .6, z * .6, 5)))
             c = mix(C['g1'], C['g2'], .5 + nz * .9 + fine * .3)
             def zone(name, k, soft=3.0):
-                q = MAP[k]
+                q = MAP['dens'][{'den_s': 'salamander', 'den_m': 'moth'}[k]] if k.startswith('den_') else MAP[k]
                 d = math.hypot(x - q['x'], z - q['z']) + fine * 1.4
                 return max(0, min(1, (q['r'] + 1 - d) / soft)), C[name]
-            for name, k, amt in (('grove', 'grove', .75), ('thicket', 'thicket', .8), ('rock', 'rocks', .8), ('hollow', 'hollow', .9)):
+            for name, k, amt in (('grove', 'grove', .75), ('thicket', 'thicket', .8), ('rock', 'rocks', .8), ('hollow', 'hollow', .9), ('hollow', 'haven', .9), ('ember', 'ember', .92), ('gale', 'gale', .85), ('meadow', 'meadow', .7), ('ember', 'den_s', .8), ('gale', 'den_m', .7)):
                 t, q = zone(name, k)
                 c = mix(c, q, t * amt)
             t, q = zone('arena', 'arena', 2)
             pd = min(seg_dist(x, z, p) for p in MAP['paths']) + fine * .5
-            c = mix(c, C['path'], max(0, min(1, (1.5 - pd) / .8)) * .85)
+            c = mix(c, C['path'], max(0, min(1, (1.95 - pd) / 1.7)) * .85)
             c = mix(c, q, t * .85)
             e = math.hypot((x - P['x']) / P['rx'], (z - P['z']) / P['rz'])
             isl = math.hypot(x - P['x'], z - P['z']) - P['islandR']
@@ -295,7 +369,7 @@ def ground():
 
 
 reset()
-ground(); trees(); rocks(); shrubs(); small(); landmarks()
+ground(); trees(); rocks(); shrubs(); small(); landmarks(); regions()
 # Laid out in rows in the .blend for editing; exported with every piece at the origin.
 export('environment', animated=False)
 shots = os.environ.get('EVOX_SHOTS')
@@ -314,4 +388,4 @@ if shots:
     for o in bpy.data.objects:
         if o.type == 'MESH' and o.name != 'ground':
             o.hide_render = True
-    preview(os.path.join(shots, 'ground.png'), 500, (0, 0, 0), 190, 0, 88, bg=1, fov=46)
+    preview(os.path.join(shots, 'ground.png'), 500, (0, 0, 0), 270, 0, 88, bg=1, fov=46)

@@ -1,4 +1,4 @@
-import { MAP, SOLIDS, pondE, waterAt, inHollow, type Vec } from '../data/world'
+import { MAP, nearestHaven, pondE, solidsNear, waterAt, inHollow, type Vec } from '../data/world'
 
 /** Slide a circle through the world. Mutates and returns the body; reports whether something solid was hit. */
 export function moveBody(b: Vec & { hitWall?: boolean }, dx: number, dz: number, r: number, swims: boolean, keepOutOfHollow = false) {
@@ -6,7 +6,7 @@ export function moveBody(b: Vec & { hitWall?: boolean }, dx: number, dz: number,
   b.z += dz
   let hit = false
   for (let pass = 0; pass < 2; pass++)
-    for (const s of SOLIDS) {
+    for (const s of solidsNear(b.x, b.z)) {
       const ox = b.x - s.x, oz = b.z - s.z, m = s.r + r, d2 = ox * ox + oz * oz
       if (d2 >= m * m) continue
       const d = Math.sqrt(d2) || 1e-6
@@ -23,7 +23,7 @@ export function moveBody(b: Vec & { hitWall?: boolean }, dx: number, dz: number,
     return 'deep' as const
   }
   if (keepOutOfHollow && inHollow(b, r)) {
-    const h = MAP.hollow, d = Math.hypot(b.x - h.x, b.z - h.z) || 1e-6, m = h.r + r
+    const h = nearestHaven(b), d = Math.hypot(b.x - h.x, b.z - h.z) || 1e-6, m = h.r + r
     b.x = h.x + ((b.x - h.x) / d) * m
     b.z = h.z + ((b.z - h.z) / d) * m
     hit = true
@@ -41,12 +41,12 @@ export function isFree(x: number, z: number, r: number, swims: boolean) {
   const B = MAP.bound - r
   if (Math.abs(x) > B || Math.abs(z) > B) return false
   if (!swims && waterAt(x, z) === 'deep') return false
-  return SOLIDS.every(s => (s.x - x) ** 2 + (s.z - z) ** 2 >= (s.r + r) ** 2)
+  return solidsNear(x, z).every(s => (s.x - x) ** 2 + (s.z - z) ** 2 >= (s.r + r) ** 2)
 }
 
-const N = 100
-const cell = (v: number) => Math.max(0, Math.min(N - 1, Math.floor(v + 50)))
-const centre = (i: number) => i - 49.5
+const H = MAP.half, N = H * 2
+const cell = (v: number) => Math.max(0, Math.min(N - 1, Math.floor(v + H)))
+const centre = (i: number) => i - H + 0.5
 const grids = new Map<string, Uint8Array>()
 function grid(r: number, swims: boolean) {
   const key = `${r}|${swims}`

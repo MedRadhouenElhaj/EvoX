@@ -45,6 +45,9 @@ export const foliage = fade(new MeshStandardMaterial({ vertexColors: true, rough
 export const grass = fade(new MeshStandardMaterial({ vertexColors: true, roughness: 0.9, envMapIntensity: 0.6 }), 0.35)
 export const sceneryGloss = new MeshStandardMaterial({ vertexColors: true, roughness: 0.2, emissive: new Color('#1f8f78'), emissiveIntensity: 0.35 })
 
+/** Lava and crystal: lit from inside. */
+export const emberGloss = new MeshStandardMaterial({ vertexColors: true, roughness: 0.3, emissive: new Color('#ff5a14'), emissiveIntensity: 0.55 })
+
 const rim = (m: MeshStandardMaterial) => {
   m.onBeforeCompile = s => {
     s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
@@ -114,6 +117,22 @@ export function vortexMaterial() {
         float ring = smoothstep(.8, 1., sin(far * 16. + uTime * 20.)) * .35;
         float fade = smoothstep(1., .45, far) * smoothstep(0., .08, far);
         gl_FragColor = vec4(mix(vec3(1.), vec3(.72, 1., .93), far), (band * .55 + ring + .07) * fade * uOn);
+      }`,
+  })
+}
+
+/** Upright whirlwind. Colour is set per tornado: plain, venomous or burning. */
+export function tornadoMaterial() {
+  return new ShaderMaterial({
+    transparent: true, depthWrite: false, side: DoubleSide,
+    uniforms: { uTime: U.time, uColor: { value: new Color('#ffffff') } },
+    vertexShader: 'uniform float uTime; varying vec2 vU; void main(){ vU = uv; vec3 q = position; q.x += sin(uTime * 7. + uv.y * 5.) * .16 * uv.y; q.z += cos(uTime * 6. + uv.y * 4.) * .16 * uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.); }',
+    fragmentShader: `uniform float uTime; uniform vec3 uColor; varying vec2 vU;
+      void main(){
+        float a = vU.x * 6.28318 + vU.y * 7. - uTime * 14.;
+        float band = smoothstep(.2, .9, sin(a * 2.)) * .75 + smoothstep(.6, 1., sin(a * 5. + 1.)) * .5;
+        float fade = smoothstep(1., .7, vU.y) * smoothstep(0., .06, vU.y);
+        gl_FragColor = vec4(mix(uColor, vec3(1.), band * .45), (band * .7 + .26) * fade);
       }`,
   })
 }

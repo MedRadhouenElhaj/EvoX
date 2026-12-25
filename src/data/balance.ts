@@ -15,9 +15,9 @@ export const BALANCE = {
 } as const
 
 /** What sets apex and hybrid forms apart from bigger numbers. */
-export const SIGNATURE = { shockwave: { radius: 2.6, damage: 16 }, secondLeap: 0.3, fan: 0.26, quake: 1.6 } as const
+export const SIGNATURE = { shockwave: { radius: 2.6, damage: 16 }, secondLeap: 0.3, fan: 0.26, quake: 1.6, /** Cursed fire burns this much harder. */ hex: 1.3 } as const
 
-export type AbilityId = 'charge' | 'leap' | 'venom'
+export type AbilityId = 'charge' | 'leap' | 'venom' | 'flame' | 'gust'
 
 export const ABILITIES = {
   charge: [
@@ -34,5 +34,17 @@ export const ABILITIES = {
     { cooldown: 2.5, range: 10, speed: 14, hit: 4, dps: 5, duration: 4, slow: 0.3, halfCone: 0.8 },
     { cooldown: 2, range: 12, speed: 16, hit: 6, dps: 6, duration: 5, slow: 0.45, halfCone: 0.9 },
     { cooldown: 1.9, range: 13, speed: 17, hit: 7, dps: 8, duration: 5, slow: 0.5, halfCone: 0.9 },
+  ],
+  /** A cone of fire. Each creature is hit once per breath, then burns. */
+  flame: [
+    { cooldown: 3, range: 4.2, halfCone: 0.6, time: 0.45, damage: 14, dps: 5, duration: 3 },
+    { cooldown: 2.6, range: 5.4, halfCone: 0.7, time: 0.5, damage: 26, dps: 8, duration: 3.5 },
+    { cooldown: 2.8, range: 5, halfCone: Math.PI, time: 0.6, damage: 30, dps: 10, duration: 4 },
+  ],
+  /** A travelling tornado; at the top tier, two that orbit the player. */
+  gust: [
+    { cooldown: 3.2, speed: 7, distance: 9, radius: 1, tick: 0.35, damage: 7, drag: 3 },
+    { cooldown: 2.8, speed: 7.5, distance: 11, radius: 1.3, tick: 0.3, damage: 13, drag: 4.5 },
+    { cooldown: 4.6, speed: 3.6, distance: 3.6, radius: 1.45, tick: 0.3, damage: 11, drag: 3 },
   ],
 } as const

@@ -1,6 +1,6 @@
 :root {
   --ink: #14312f; --paper: #fff7e4; --paper-2: #f2e6c9; --line: #d8c79c; --muted: #5d6f63;
-  --jelly: #1f9d74; --armored: #b8500f; --amphibious: #1763c6; --venomous: #7a2bbd; --danger: #c22f22;
+  --jelly: #1f9d74; --armored: #b8500f; --amphibious: #1763c6; --venomous: #7a2bbd; --ember: #c8102e; --winged: #4c56a8; --danger: #c22f22;
   --glass: rgba(12, 38, 38, .78); --glass-ink: #f4fbf3;
   --font: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Nunito", system-ui, sans-serif;
   --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
@@ -26,8 +26,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #a9dcd6; ove
 .chip { display: flex; align-items: center; gap: 6px; background: var(--glass); border-radius: 12px; padding: 4px 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .chip.bio svg { color: #8dffb9; } .chip.pop { animation: pop .35s; }
 .chip.shape { background: var(--c, var(--jelly)); }
-.diets { display: flex; gap: 7px; }
-.diets .chip { padding: 3px 9px; font-size: 13px; }
+.diets { display: flex; gap: 5px; flex-wrap: wrap; }
+.diets .chip { padding: 3px 7px; font-size: 13px; gap: 4px; }
 .diets svg { font-size: 16px; }
 .objective { display: flex; align-items: center; gap: 8px; font-size: 14px; background: var(--glass); border-radius: 12px; padding: 7px 11px; line-height: 1.35; }
 
@@ -67,9 +67,9 @@ html:not(.touch) .boss:not([hidden]) ~ .toasts { top: auto; bottom: 24px; } .poi
 
 .floats { position: absolute; inset: 0; overflow: hidden; }
 .float { position: absolute; left: 0; top: 0; font-size: 19px; font-weight: 800; text-shadow: 0 0 4px #000a, 0 1px 2px #000a; display: flex; align-items: center; gap: 2px; will-change: transform; }
-.float.poison { color: #e7ff7a; font-size: 15px; } .float.hurt { color: #ff9a8a; font-size: 23px; } .float.gain { color: #a8ffc9; }
+.float.burn { color: #ffc05a; font-size: 15px; } .float.poison { color: #e7ff7a; font-size: 15px; } .float.hurt { color: #ff9a8a; font-size: 23px; } .float.gain { color: #a8ffc9; }
 .hp { position: absolute; left: 0; top: 0; width: 46px; height: 8px; border-radius: 4px; background: #0c2626cc; padding: 1.500px; }
-.hp i { display: block; height: 100%; border-radius: 3px; background: #ff7a5c; transform-origin: 0 50%; } .hp svg { position: absolute; left: -17px; top: -4px; font-size: 15px !important; color: #b45cff; }
+.hp i { display: block; height: 100%; border-radius: 3px; background: #ff7a5c; transform-origin: 0 50%; } .hp svg { position: absolute; left: -17px; top: -4px; font-size: 15px !important; color: #b45cff; } .hp svg:last-child { color: #ff8a1f; }
 .alert { position: absolute; left: 0; top: 0; font-size: 30px; font-weight: 900; color: #fff; -webkit-text-stroke: 5px var(--danger); paint-order: stroke fill; }
 .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse, #0000 52%, #b8200fb0); opacity: 0; }
 .veil { position: absolute; inset: 0; background: #0b2524; opacity: 0; transition: opacity .7s; display: grid; place-items: center; text-align: center; font-size: 24px; } .veil.on { opacity: .86; } .veil small { display: block; font-size: 16px; opacity: .9; }
@@ -90,7 +90,7 @@ html:not(.touch) .boss:not([hidden]) ~ .toasts { top: auto; bottom: 24px; } .poi
 
 .evo { width: min(980px, 100%); max-height: 100%; overflow: auto; }
 .evo header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; } .evo header h2 { margin: 0; } .evo header div { display: flex; gap: 10px; align-items: center; } .evo .chip { background: var(--ink); color: #fff; }
-.branches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.branches { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; }
 .branch { border: 2px solid var(--c); border-radius: 20px; padding: 10px; display: grid; gap: 8px; align-content: start; }
 .branch h3 { margin: 0; color: var(--c); display: flex; gap: 7px; align-items: center; font-size: 17px; } .branch h3 span { margin-left: auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .form { display: grid; grid-template-columns: 76px 1fr; gap: 3px 10px; background: var(--paper-2); border-radius: 15px; padding: 9px; position: relative; }
@@ -99,7 +99,6 @@ html:not(.touch) .boss:not([hidden]) ~ .toasts { top: auto; bottom: 24px; } .poi
 .form .btn { grid-column: 1 / -1; min-height: 48px; padding: 6px 10px; font-size: 13.5px !important; line-height: 1.25; display: flex; align-items: center; justify-content: center; gap: 6px; background: #fffdf6 !important; } .form .btn.main { background: var(--c) !important; box-shadow: 0 3px 0 #0004; }
 .form.now { outline: 3px solid var(--c); }
 .tabs { display: flex; gap: 8px; margin-bottom: 12px; } .tab { min-height: 48px; } .tab[aria-selected=true] { background: var(--ink) !important; color: #fff !important; box-shadow: none; }
-.hybrids { --c: #8a5a2b; margin-top: 12px; } .hybrids .branches { gap: 8px; }
 .mutations { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; --c: var(--jelly); } .note { font-size: 15px; }
 .form .glyph { width: 60px; height: 60px; grid-row: span 2; border-radius: 18px; background: var(--c); color: #fff; display: grid; place-items: center; font-size: 34px; } .form.mutation { grid-template-columns: 60px 1fr; } .form.mutation.locked .glyph { background: var(--muted); }
 .link { position: absolute; left: 44px; top: -9px; width: 4px; height: 10px; background: var(--c); }
@@ -113,10 +112,10 @@ html:not(.touch) .boss:not([hidden]) ~ .toasts { top: auto; bottom: 24px; } .poi
   .boss { top: calc(196px + var(--st)); width: 74vw; } .toasts { top: 34%; } .stats { width: min(230px, 60vw); }
 }
 @media (max-height: 480px) {
-  .objective { font-size: 13px; padding: 4px 10px; } .map { width: 84px; height: 84px; } .stats { gap: 5px; width: 235px; } .touch .hint { top: calc(12px + var(--st)); left: calc(257px + var(--sl)); right: calc(166px + var(--sr)); translate: 0 0; margin: 0 auto; width: fit-content; max-width: none; font-size: 13px; line-height: 1.3; padding: 7px 11px; }
+  .objective { font-size: 13px; padding: 4px 10px; } .diets { gap: 3px; flex-wrap: nowrap; } .diets .chip { padding: 2px 5px; font-size: 12px; gap: 3px; } .diets svg { font-size: 14px; } .map { width: 84px; height: 84px; } .stats { gap: 5px; width: 235px; } .touch .hint { top: calc(12px + var(--st)); left: calc(257px + var(--sl)); right: calc(166px + var(--sr)); translate: 0 0; margin: 0 auto; width: fit-content; max-width: none; font-size: 13px; line-height: 1.3; padding: 7px 11px; }
   .toasts { top: auto; bottom: calc(12px + var(--sb)); width: 38vw; } .toast { font-size: 13px; padding: 7px 11px; } .evolve-btn { bottom: calc(20px + var(--sb)); left: 43%; padding: 10px 16px; font-size: 15px !important; } .card h1 { font-size: 38px; } .card { padding: 14px 18px; } .form img, .evo .form img { width: 56px; height: 56px; } .form { grid-template-columns: 56px 1fr; } .stack { gap: 7px; } .boss { top: calc(10px + var(--st)); width: 32vw; font-size: 14px; } .title h1 { font-size: 64px; } .title p { margin-bottom: 10px; }
 }
 @media (orientation: portrait) and (max-width: 760px) { .touch .evolve-btn { bottom: calc(158px + var(--sb)); } }
 @media (orientation: portrait) and (pointer: coarse) { .rotate { display: block; } }
 @media (prefers-reduced-motion: reduce) { #ui * { animation: none !important; } }
-@media (max-width: 760px) and (orientation: portrait) { .touch .evolve-btn { bottom: calc(204px + var(--sb)); } }
+@media (max-width: 760px) and (orientation: portrait) { .diets { gap: 3px; flex-wrap: nowrap; } .diets .chip { padding: 2px 5px; font-size: 12px; gap: 3px; } .diets svg { font-size: 14px; } .touch .evolve-btn { bottom: calc(204px + var(--sb)); } }

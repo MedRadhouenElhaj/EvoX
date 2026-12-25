@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { FORM_IDS, FORMS } from '../../src/data/forms'
 import { ELDERS, ORDINARY, SPECIES } from '../../src/data/species'
-import { MAP, PROPS, waterAt } from '../../src/data/world'
+import { HAVENS, MAP, PROPS, SOLIDS, solidsNear, waterAt } from '../../src/data/world'
 import { findPath, isFree } from '../../src/sim/nav'
 
 it('every form has a dry or shallow route from the hollow to the boar', () => {
@@ -24,4 +24,8 @@ it('the only way into the arena is the southern gate', () => {
 })
 it('the hollow centre is clear and layout is deterministic', () => {
   expect(isFree(MAP.hollow.x, MAP.hollow.z, 0.5, false)).toBe(true); expect(PROPS.length).toBeGreaterThan(1200)
+})
+it('both safe hollows are clear, and the fast collider lookup agrees with a full search', () => {
+  for (const h of HAVENS) expect(isFree(h.x, h.z, 0.5, false)).toBe(true)
+  for (let k = 0; k < 4000; k++) { const x = ((k * 37.7) % 160) - 80, z = ((k * 61.3) % 160) - 80, near = SOLIDS.some(s => Math.hypot(s.x - x, s.z - z) < s.r + 1.3); expect(solidsNear(x, z).some(s => Math.hypot(s.x - x, s.z - z) < s.r + 1.3)).toBe(near) }
 })

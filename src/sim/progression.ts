@@ -14,27 +14,27 @@ export interface Progress {
   victory: boolean
   /** Elders swallowed, by the diet they rule. Each one strips a layer of the boar's brambles. */
   elders: Diet[]
-  /** Mantises eaten. */
+  /** Hunters eaten: mantises, scorpions and hornets. */
   mantis: number
   /** Mutations being worn. What has been learned follows from what was eaten. */
   mutations: MutationId[]
 }
 
 export const newProgress = (): Progress => ({
-  form: 'slime', unlocked: ['slime'], purchased: ['slime'], diet: { beetle: 0, frog: 0, spider: 0 }, biomass: 0, health: BALANCE.player.maxHealth, victory: false, elders: [], mantis: 0, mutations: [],
+  form: 'slime', unlocked: ['slime'], purchased: ['slime'], diet: Object.fromEntries(DIETS.map(d => [d, 0])) as Record<Diet, number>, biomass: 0, health: BALANCE.player.maxHealth, victory: false, elders: [], mantis: 0, mutations: [],
 })
 
 export const wears = (p: Progress, m: MutationId) => p.mutations.includes(m)
 export const maxHealth = (p: Progress) => FORMS[p.form].maxHealth + (wears(p, 'thick') ? MUTATION.thickHealth : 0)
 /** One slot from the first evolution, two from Stage II or a hybrid, three from an apex form. */
 export const slots = (p: Progress) => Math.max(...p.purchased.map(id => FORMS[id].stage))
-export function mutationCount(p: Progress, id: MutationId) { const l = MUTATIONS[id].learn; return l.diet ? p.diet[l.diet] : l.mantis ? p.mantis : p.elders.length }
+export function mutationCount(p: Progress, id: MutationId) { const l = MUTATIONS[id].learn; return l.diet ? p.diet[l.diet] : l.hunters ? p.mantis : p.elders.length }
 export const learned = (p: Progress) => MUTATION_IDS.filter(id => mutationCount(p, id) >= MUTATIONS[id].learn.n)
 
 /** What a form still asks for before it unlocks. */
 export function missing(p: Progress, id: FormId) {
   const f = FORMS[id]
-  return { diet: DIETS.flatMap(d => { const n = (f.needs[d] ?? 0) - p.diet[d]; return n > 0 ? [[d, n] as [Diet, number]] : [] }), elder: f.elder && !p.elders.includes(f.elder) ? f.elder : null, forms: f.requires.filter(q => !p.unlocked.includes(q)) }
+  return { diet: DIETS.flatMap(d => { const n = (f.needs[d] ?? 0) - p.diet[d]; return n > 0 ? [[d, n] as [Diet, number]] : [] }), elders: f.elders.filter(e => !p.elders.includes(e)), forms: f.requires.filter(q => !p.unlocked.includes(q)) }
 }
 
 /** Adds every form whose requirements are now met and returns the new ones. */
@@ -43,7 +43,7 @@ export function refreshUnlocks(p: Progress): FormId[] {
   for (const id of FORM_IDS) {
     if (p.unlocked.includes(id)) continue
     const m = missing(p, id)
-    if (m.diet.length || m.elder || m.forms.length) continue
+    if (m.diet.length || m.elders.length || m.forms.length) continue
     p.unlocked.push(id)
     added.push(id)
   }

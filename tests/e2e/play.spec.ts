@@ -46,14 +46,14 @@ test('holding the attack key inhales prey from a distance', async ({ page }) => 
 test('a weakened elder is swallowed with the attack key, and that is saved', async ({ page }) => {
   const errors = await open(page)
   await page.evaluate(() => { const { sim, view } = window.__evox, c = sim.creatures.find((q: any) => q.species === 'cinderback'); sim.creatures = [c, sim.boar]; Object.assign(sim.player, { x: c.x, z: c.z + 4, facing: Math.PI }); Object.assign(c, { health: 60, mood: 'recover', t: 9 }); view.focus.set(c.x, 0, c.z + 4) })
-  await expect(page.locator('.boss')).toContainText('Cinderback is weak')
+  await expect(page.locator('.boss')).toContainText('Old Ironback is weak')
   await page.keyboard.down('Space')
   await expect.poll(async () => (await progress(page)).elders).toEqual(['beetle'])
   await page.keyboard.up('Space')
-  await expect(page.getByText('The boar loses a layer of brambles. 2 left.')).toBeVisible()
+  await expect(page.getByText('The boar loses a layer of brambles. 4 left.')).toBeVisible()
   expect((await saved(page)).progress.elders).toEqual(['beetle'])
   await page.reload(); await start(page, 'Continue')
-  expect(await page.evaluate(() => [window.__evox.sim.brambles, window.__evox.sim.creatures.some((c: any) => c.species === 'cinderback')])).toEqual([2, false])
+  expect(await page.evaluate(() => [window.__evox.sim.brambles, window.__evox.sim.creatures.some((c: any) => c.species === 'cinderback')])).toEqual([4, false])
   expect(errors).toEqual([])
 })
 
@@ -111,7 +111,7 @@ test('death takes one penalty, is saved at once, and respawns at the hollow', as
 
 test('beating the boar shows the result once, play continues, and it stays beaten after reload', async ({ page }) => {
   await open(page, { save: seed({ form: 'armored2', unlocked: ['slime', 'armored1', 'armored2'], purchased: ['slime', 'armored1', 'armored2'], diet: { beetle: 19, frog: 0, spider: 0 } }), button: 'Continue' })
-  await page.evaluate(() => { const { sim, view } = window.__evox, b = sim.boar; Object.assign(sim.player, { x: 0, z: -27, facing: Math.PI }); view.focus.set(0, 0, -27); Object.assign(b, { x: 0, z: -29.6, mood: 'recover', t: 9, health: 20 }) })
+  await page.evaluate(() => { const { sim, view } = window.__evox, b = sim.boar; Object.assign(sim.player, { x: 0, z: -59, facing: Math.PI }); view.focus.set(0, 0, -59); Object.assign(b, { x: 0, z: -61.6, mood: 'recover', t: 9, health: 20 }) })
   await expect(page.locator('.boss')).toBeVisible()
   await page.keyboard.down('Space')
   await expect(page.getByRole('heading', { name: 'The Bramble Boar has fallen' })).toBeVisible({ timeout: 10_000 })

@@ -21,8 +21,8 @@ export async function start(page: Page, button = 'Play') {
 export const player = (page: Page) => page.evaluate(() => { const p = window.__evox.sim.player; return { x: p.x, z: p.z, moving: p.moving, alive: p.alive } })
 export const progress = (page: Page) => page.evaluate(() => JSON.parse(JSON.stringify(window.__evox.sim.progress)))
 export const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('evox.save')!))
-export const seed = (over: object = {}, taught = ['move', 'attack', 'inhale', 'consume', 'evolve', 'ability']) => ({ version: 4, savedAt: 1, resume: 'hollow', taught, settings: { quality: 'auto', shake: true, touch: 'auto' },
-  progress: { form: 'slime', unlocked: ['slime'], purchased: ['slime'], diet: { beetle: 0, frog: 0, spider: 0 }, biomass: 0, health: 100, victory: false, elders: [], mantis: 0, mutations: [], ...over } })
+export const seed = (over: object = {}, taught = ['move', 'attack', 'inhale', 'consume', 'evolve', 'ability']) => ({ version: 5, savedAt: 1, resume: 'hollow', taught, settings: { quality: 'auto', shake: true, touch: 'auto' },
+  progress: { form: 'slime', unlocked: ['slime'], purchased: ['slime'], biomass: 0, health: 100, victory: false, elders: [], mantis: 0, mutations: [], ...over, diet: { beetle: 0, frog: 0, spider: 0, salamander: 0, moth: 0, ...(over as any).diet } } })
 /** Leaves one creature in front of the player in a quiet spot outside the hollow. */
 export const stage = (page: Page, species: string, hp: number) => page.evaluate(([sp, h]) => {
   const { sim, view } = window.__evox, c = sim.creatures.find((q: any) => q.species === sp)

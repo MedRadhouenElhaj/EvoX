@@ -1,57 +1,100 @@
 import type { AbilityId } from './balance'
 
-export type Diet = 'beetle' | 'frog' | 'spider'
-export type Branch = 'armored' | 'amphibious' | 'venomous'
-export type FormId = 'slime' | 'armored1' | 'armored2' | 'amphibious1' | 'amphibious2' | 'venomous1' | 'venomous2'
-  | 'armored3' | 'amphibious3' | 'venomous3' | 'tideshell' | 'mirefang' | 'thornshell'
+export type Diet = 'beetle' | 'frog' | 'spider' | 'salamander' | 'moth'
+export type Branch = 'armored' | 'amphibious' | 'venomous' | 'ember' | 'winged'
+export type HybridId = 'tideshell' | 'mirefang' | 'thornshell' | 'magmashell' | 'galehorn' | 'steamfin' | 'skyfin' | 'hexflame' | 'duskwing' | 'cinderwing'
+export type FormId = 'slime' | `${Branch}${1 | 2 | 3}` | HybridId | `${HybridId}3`
 
 export interface FormDef {
   id: FormId
   name: string
   branch: Branch | null
+  /** 1, 2, then 3 for an apex form. Hybrids start at 2 and also reach 3. */
   stage: 0 | 1 | 2 | 3
   /** Pure branches climb one diet; hybrids fuse two and carry both abilities. */
   hybrid: [Branch, Branch] | null
-  /** The main diet, and how much of it is needed. */
+  /** The main diet of a pure branch, and how much of it is needed. */
   diet: Diet | null
   threshold: number
   /** Everything that must have been eaten. */
   needs: Partial<Record<Diet, number>>
-  /** The elder that must have been swallowed. */
-  elder: Diet | null
+  /** Elders that must have been swallowed. */
+  elders: Diet[]
   cost: number
   requires: FormId[]
   maxHealth: number
   damageTaken: number
   canSwim: boolean
   swimSpeed: number
+  /** Glides over water at full speed. */
+  flies: boolean
+  /** Land speed multiplier. */
+  pace: number
   ability: AbilityId | null
   ability2: AbilityId | null
   /** Row of the ability tables. */
   tier: 0 | 1 | 2
-  /** Charge and leap hits also poison. */
-  infused: boolean
+  /** What this form's charge, leap, flame and tornado hits leave behind. */
+  infuse: 'venom' | 'burn' | null
   scale: number
+  /** Ability damage multiplier. Two apex abilities at full strength would end every fight at once. */
+  power: number
   blurb: string
 }
 
-const base = { maxHealth: 100, damageTaken: 1, canSwim: false, swimSpeed: 0, hybrid: null, needs: {}, elder: null, requires: [] as FormId[], ability2: null, tier: 0 as const, infused: false, scale: 1 }
+export const BRANCH_DIET: Record<Branch, Diet> = { armored: 'beetle', amphibious: 'frog', venomous: 'spider', ember: 'salamander', winged: 'moth' }
+export const BRANCH_ABILITY: Record<Branch, AbilityId> = { armored: 'charge', amphibious: 'leap', venomous: 'venom', ember: 'flame', winged: 'gust' }
+export const BRANCHES = Object.keys(BRANCH_DIET) as Branch[]
+export const DIETS = Object.values(BRANCH_DIET)
 
-export const FORMS: Record<FormId, FormDef> = {
-  slime: { ...base, id: 'slime', name: 'Slime', branch: null, stage: 0, diet: null, threshold: 0, cost: 0, ability: null, blurb: 'Your starting shape. Free to return to.' },
-  armored1: { ...base, id: 'armored1', name: 'Shellback', branch: 'armored', stage: 1, diet: 'beetle', threshold: 8, needs: { beetle: 8 }, cost: 20, damageTaken: 0.75, ability: 'charge', blurb: 'Takes 25% less damage. Charge forward and hit what you ram.' },
-  armored2: { ...base, id: 'armored2', name: 'Ironshell', branch: 'armored', stage: 2, diet: 'beetle', threshold: 25, needs: { beetle: 25 }, cost: 60, requires: ['armored1'], tier: 1, damageTaken: 0.6, ability: 'charge', blurb: 'Takes 40% less damage. Longer, harder charge.' },
-  amphibious1: { ...base, id: 'amphibious1', name: 'Finling', branch: 'amphibious', stage: 1, diet: 'frog', threshold: 8, needs: { frog: 8 }, cost: 20, canSwim: true, swimSpeed: 4.6, ability: 'leap', blurb: 'Swims in deep water. Leap to the marker.' },
-  amphibious2: { ...base, id: 'amphibious2', name: 'Tidecrest', branch: 'amphibious', stage: 2, diet: 'frog', threshold: 25, needs: { frog: 25 }, cost: 60, requires: ['amphibious1'], tier: 1, canSwim: true, swimSpeed: 6.2, ability: 'leap', blurb: 'Swims faster. Longer leap with a heavier landing.' },
-  venomous1: { ...base, id: 'venomous1', name: 'Fangling', branch: 'venomous', stage: 1, diet: 'spider', threshold: 8, needs: { spider: 8 }, cost: 20, ability: 'venom', blurb: 'Spits venom that wounds over time and slows.' },
-  venomous2: { ...base, id: 'venomous2', name: 'Blightmaw', branch: 'venomous', stage: 2, diet: 'spider', threshold: 25, needs: { spider: 25 }, cost: 60, requires: ['venomous1'], tier: 1, ability: 'venom', blurb: 'Stronger venom with longer reach and slow.' },
-  armored3: { ...base, id: 'armored3', name: 'Juggernaut', branch: 'armored', stage: 3, diet: 'beetle', threshold: 25, needs: { beetle: 25 }, elder: 'beetle', cost: 80, requires: ['armored2'], tier: 2, scale: 1.16, damageTaken: 0.5, ability: 'charge', blurb: 'Takes half damage. Charges end in a shockwave.' },
-  amphibious3: { ...base, id: 'amphibious3', name: 'Leviathan', branch: 'amphibious', stage: 3, diet: 'frog', threshold: 25, needs: { frog: 25 }, elder: 'frog', cost: 80, requires: ['amphibious2'], tier: 2, scale: 1.16, canSwim: true, swimSpeed: 6.8, ability: 'leap', blurb: 'Leaps twice in a row with a crushing landing.' },
-  venomous3: { ...base, id: 'venomous3', name: 'Widowmaker', branch: 'venomous', stage: 3, diet: 'spider', threshold: 25, needs: { spider: 25 }, elder: 'spider', cost: 80, requires: ['venomous2'], tier: 2, scale: 1.16, ability: 'venom', blurb: 'Spits a fan of three venom globs.' },
-  tideshell: { ...base, id: 'tideshell', name: 'Tideshell', branch: 'amphibious', hybrid: ['armored', 'amphibious'], stage: 2, diet: null, threshold: 0, needs: { beetle: 12, frog: 12 }, cost: 50, requires: ['armored1', 'amphibious1'], damageTaken: 0.75, canSwim: true, swimSpeed: 5, ability: 'charge', ability2: 'leap', blurb: 'Charge and leap. Armored, swims, and lands with a wide quake.' },
-  mirefang: { ...base, id: 'mirefang', name: 'Mirefang', branch: 'venomous', hybrid: ['amphibious', 'venomous'], stage: 2, diet: null, threshold: 0, needs: { frog: 12, spider: 12 }, cost: 50, requires: ['amphibious1', 'venomous1'], canSwim: true, swimSpeed: 5.4, ability: 'leap', ability2: 'venom', infused: true, blurb: 'Leap and venom. Swims, and its landings poison.' },
-  thornshell: { ...base, id: 'thornshell', name: 'Thornshell', branch: 'armored', hybrid: ['armored', 'venomous'], stage: 2, diet: null, threshold: 0, needs: { beetle: 12, spider: 12 }, cost: 50, requires: ['armored1', 'venomous1'], damageTaken: 0.7, ability: 'charge', ability2: 'venom', infused: true, blurb: 'Charge and venom. Armored, and its charge poisons.' },
+const base = { maxHealth: 100, damageTaken: 1, canSwim: false, swimSpeed: 0, flies: false, pace: 1, hybrid: null, needs: {}, elders: [] as Diet[], requires: [] as FormId[], ability2: null, tier: 0 as 0 | 1 | 2, infuse: null, scale: 1, power: 1 }
+
+/** Body traits by branch, at stages I, II and apex. */
+const TRAITS: Record<Branch, Partial<FormDef>[]> = {
+  armored: [{ damageTaken: 0.75 }, { damageTaken: 0.6 }, { damageTaken: 0.5 }],
+  amphibious: [{ canSwim: true, swimSpeed: 4.6 }, { canSwim: true, swimSpeed: 6.2 }, { canSwim: true, swimSpeed: 6.8 }],
+  venomous: [{}, {}, {}],
+  ember: [{}, {}, {}],
+  winged: [{ canSwim: true, flies: true, pace: 1.06 }, { canSwim: true, flies: true, pace: 1.12 }, { canSwim: true, flies: true, pace: 1.2 }],
 }
+const COST = [20, 60, 80], NEED = [8, 25, 25]
+const PURE: Record<Branch, [string, string][]> = {
+  armored: [['Shellback', 'Takes 25% less damage. Charge forward and hit what you ram.'], ['Ironshell', 'Takes 40% less damage. Longer, harder charge.'], ['Juggernaut', 'Takes half damage. Charges end in a shockwave.']],
+  amphibious: [['Finling', 'Swims in deep water. Leap to the marker.'], ['Tidecrest', 'Swims faster. Longer leap with a heavier landing.'], ['Leviathan', 'Leaps twice in a row with a crushing landing.']],
+  venomous: [['Fangling', 'Spits venom that wounds over time and slows.'], ['Blightmaw', 'Stronger venom with longer reach and slow.'], ['Widowmaker', 'Spits a fan of three venom globs.']],
+  ember: [['Cinderling', 'Breathes a cone of fire that keeps burning.'], ['Blazehorn', 'Longer, hotter breath.'], ['Infernal', 'Breath becomes a firestorm on every side.']],
+  winged: [['Flitwing', 'Glides over water. Sends out a tornado.'], ['Galewing', 'Faster, with a wider tornado that drags prey along.'], ['Tempest', 'Two cyclones circle you and shred what comes near.']],
+}
+/** Every pair of branches fuses. First stage, then apex. */
+const FUSE: Record<HybridId, { of: [Branch, Branch]; names: [string, string]; blurb: string; apex: string; more?: Partial<FormDef> }> = {
+  tideshell: { of: ['armored', 'amphibious'], names: ['Tideshell', 'Abyssal Bulwark'], blurb: 'Armored swimmer. Lands with a wide quake.', apex: 'A fortress from the deep: shockwave charges and twin quakes.' },
+  mirefang: { of: ['amphibious', 'venomous'], names: ['Mirefang', 'Plague Hydra'], blurb: 'Swims, and its landings poison.', apex: 'Twin poison landings, then three globs of venom.' },
+  thornshell: { of: ['armored', 'venomous'], names: ['Thornshell', 'Dread Carapace'], blurb: 'Armored, and its charge poisons.', apex: 'Spiked, legged and toxic. Every ram leaves venom.' },
+  magmashell: { of: ['armored', 'ember'], names: ['Magmashell', 'Volcanox'], blurb: 'Armored, and its charge sets prey alight.', apex: 'A walking volcano: burning rams and a firestorm.' },
+  galehorn: { of: ['armored', 'winged'], names: ['Galehorn', 'Thunderhorn'], blurb: 'Armored and airborne. Rams over water too.', apex: 'Charges across the sky with cyclones in tow.' },
+  steamfin: { of: ['amphibious', 'ember'], names: ['Steamfin', 'Boilwyrm'], blurb: 'Swims, and its landings scald.', apex: 'Twin scalding leaps into a ring of fire.' },
+  skyfin: { of: ['amphibious', 'winged'], names: ['Skyfin', 'Stormray'], blurb: 'Glides anywhere. Leaps and tornadoes.', apex: 'Owns sea and sky: twin leaps inside a cyclone.' },
+  hexflame: { of: ['venomous', 'ember'], names: ['Hexflame', 'Hellwidow'], blurb: 'Its cursed fire poisons and burns.', apex: 'Cursed firestorm and a fan of venom.' },
+  duskwing: { of: ['venomous', 'winged'], names: ['Duskwing', 'Nightplague'], blurb: 'Glides, and its tornado carries venom.', apex: 'Toxic cyclones and a fan of venom.' },
+  cinderwing: { of: ['ember', 'winged'], names: ['Cinderwing', 'Phoenix'], blurb: 'Glides, and its tornado is made of fire.', apex: 'Reborn in flame: firestorm and burning cyclones.' },
+}
+const HYBRID_NEED = 12, HYBRID_APEX_NEED = 20, HYBRID_COST = 50, HYBRID_APEX_COST = 100
+
+function build() {
+  const out: Record<string, FormDef> = { slime: { ...base, id: 'slime', name: 'Slime', branch: null, stage: 0, diet: null, threshold: 0, cost: 0, ability: null, blurb: 'Your starting shape. Free to return to.' } }
+  for (const b of BRANCHES) PURE[b].forEach(([name, blurb], i) => {
+    const diet = BRANCH_DIET[b], id = `${b}${i + 1}` as FormId
+    out[id] = { ...base, ...TRAITS[b][i], id, name, blurb, branch: b, stage: (i + 1) as 1 | 2 | 3, diet, threshold: NEED[i], needs: { [diet]: NEED[i] }, elders: i === 2 ? [diet] : [], cost: COST[i], requires: i ? [`${b}${i}` as FormId] : [], ability: BRANCH_ABILITY[b], tier: i as 0 | 1 | 2, scale: i === 2 ? 1.16 : 1 }
+  })
+  for (const [id, h] of Object.entries(FUSE) as [HybridId, (typeof FUSE)[HybridId]][]) {
+    const [a, b] = h.of, da = BRANCH_DIET[a], db = BRANCH_DIET[b], infuse = h.of.includes('venomous') ? 'venom' : h.of.includes('ember') ? 'burn' : null
+    // Bodies inherit both parents, a little behind the pure form at each step.
+    const body = (i: 0 | 1) => ({ ...base, ...TRAITS[a][i], ...TRAITS[b][i], branch: a, hybrid: h.of, diet: null, threshold: 0, ability: BRANCH_ABILITY[a], ability2: BRANCH_ABILITY[b], infuse } as const)
+    out[id] = { ...body(0), id, name: h.names[0], blurb: h.blurb, stage: 2, needs: { [da]: HYBRID_NEED, [db]: HYBRID_NEED }, cost: HYBRID_COST, requires: [`${a}1`, `${b}1`] }
+    out[`${id}3`] = { ...body(1), id: `${id}3`, name: h.names[1], blurb: h.apex, stage: 3, needs: { [da]: HYBRID_APEX_NEED, [db]: HYBRID_APEX_NEED }, elders: [da, db], cost: HYBRID_APEX_COST, requires: [id], tier: 2, power: 0.7, scale: 1.16 }
+  }
+  return out as Record<FormId, FormDef>
+}
+export const FORMS = build()
 export const FORM_IDS = Object.keys(FORMS) as FormId[]
-export const DIETS: Diet[] = ['beetle', 'frog', 'spider']
-export const HYBRIDS = FORM_IDS.filter(id => FORMS[id].hybrid)
+export const HYBRIDS = Object.keys(FUSE) as HybridId[]

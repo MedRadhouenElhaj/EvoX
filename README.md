@@ -1,6 +1,6 @@
 # EvoX
 
-A 3D slime evolution game for desktop and phone browsers. Hunt, consume, evolve through three branches and beat the Bramble Boar.
+A 3D slime evolution game for desktop and phone browsers. Hunt, consume, evolve through five branches and ten hybrids and beat the Bramble Boar.
 The full design is in `Detailed Game and Blender Asset Specification.md`.
 
 ## Run
@@ -16,8 +16,8 @@ To try it on a phone on the same Wi-Fi, run `npm run dev -- --host` and open the
 | Second ability (hybrids) | R | Second ability button |
 | Chomp | Tap Space or click | Tap Attack |
 | Inhale and swallow | Hold Space or click | Hold Attack |
-| Branch ability | E | Charge, Leap or Venom button |
-| Evolve, inside the hollow | Q or the Evolve button | Evolve button |
+| Branch ability | E | Charge, Leap, Venom, Flame or Tornado button |
+| Evolve, inside a safe hollow | Q or the Evolve button | Evolve button |
 | Pause | Escape | Pause button |
 
 ## Check
@@ -27,7 +27,7 @@ To try it on a phone on the same Wi-Fi, run `npm run dev -- --host` and open the
     npm run build                     # typecheck and production build in dist/
     npm run check-assets              # clips, budgets and contract of every GLB
     node tools/measure-frames.mjs     # frame times (needs npm run dev -- --port 5199)
-    node tools/playthrough.mjs        # three full runs, about 7 minutes (same server)
+    node tools/playthrough.mjs        # three full runs, about 15 minutes (same server)
 
 ## Layout
 
@@ -47,8 +47,12 @@ Export preset: GLB, Y up, one clip per action, vertex colours, no textures. 1 un
 
 ## Run structure
 
-Each branch has three steps: Stage I (8 of its prey), Stage II (25) and an Apex form (swallow that branch's Elder). Three hybrids fuse two branches and carry both abilities (12 of each prey, plus both Stage I forms). Eating also teaches six mutations; one to three can be worn, and they are swapped for free at the root hollow.
+The five branches are Armored (beetles), Amphibious (frogs), Venomous (spiders), Ember (salamanders) and Winged (moths). Each has three steps: Stage I (8 of its prey), Stage II (25) and an Apex form (swallow that branch's Elder).
 
-The Elders are Cinderback (beetle), Old Croaker (frog) and Broodmother (spider). Weaken one, then hold Attack to swallow it. Each removes a layer of the Bramble Boar's damage-blunting brambles. The boar can be attempted at any time.
+Every pair of branches fuses into a hybrid that carries both abilities (12 of each prey, plus both Stage I forms). Each hybrid has its own Apex (20 of each prey, plus both Elders). That makes 36 forms. Eating also teaches six mutations; one to three can be worn, and they are swapped for free at a safe hollow.
+
+The Elders are Old Ironback (beetle), Old Croaker (frog), Broodmother (spider), Magmaw (salamander) and Stormwing (moth). Weaken one, then hold Attack to swallow it. Each removes a layer of the Bramble Boar's damage-blunting brambles. The boar can be attempted at any time.
+
+Creatures, scenery and the current form load before play; the other forms follow in the background.
 
 Tuning lives in `src/data`: `forms.ts` (the tree), `mutations.ts`, `balance.ts` (abilities) and `species.ts` (creatures, Elders, boar).

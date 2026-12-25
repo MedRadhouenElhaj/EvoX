@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ABILITIES, BALANCE as B } from '../../src/data/balance'
-import { FORMS, type FormId } from '../../src/data/forms'
+import { DIETS, FORMS, type FormId } from '../../src/data/forms'
 import { ORDINARY, SPECIES, type SpeciesId } from '../../src/data/species'
 import { MAP, SOLIDS, dist, inHollow, waterAt } from '../../src/data/world'
 import { applyDeath, evolve, evolveBlock, newProgress, price, refreshUnlocks } from '../../src/sim/progression'
@@ -176,10 +176,10 @@ describe('abilities', () => {
 describe('creatures', () => {
   it('populations start at the cap, never exceed it, and return after being eaten', () => {
     const s = new Sim(), count = () => s.creatures.filter(c => ORDINARY.includes(c.species) && c.life === 'alive').length
-    expect(count()).toBe(20)
+    const full = ORDINARY.reduce((n, o) => n + SPECIES[o].homes.length, 0); expect(count()).toBe(full)
     for (const c of [...s.creatures]) if (c.species !== 'boar') s.damage(c, 999)
-    expect(count()).toBe(0); run(s, B.respawn.delay + 2); expect(count()).toBeGreaterThan(16)
-    s.player.x = -45; s.player.z = 45; run(s, 5); s.player.x = 45; run(s, 5); expect(count()).toBe(20)
+    expect(count()).toBe(0); run(s, B.respawn.delay + 2); expect(count()).toBeGreaterThan(full - 6)
+    s.player.x = -45; s.player.z = 45; run(s, 5); s.player.x = 45; run(s, 5); expect(count()).toBe(full)
   })
   it('hostiles stop at the hollow and pursuit ends there', () => {
     const s = empty(), c = put(s, 'mantis', 0, 22); c.home = { x: 0, z: 20, r: 3 }
@@ -193,15 +193,15 @@ describe('creatures', () => {
     for (let i = 0; i < 60; i++) {
       run(s, 5, q => { q.progress.health = 100; const a = q.time * 0.23; return { ...NO_INPUT, x: Math.cos(a), z: Math.sin(a * 1.3) } })
       for (const c of s.creatures) {
-        expect(Math.abs(c.x)).toBeLessThan(50); expect(Number.isFinite(c.x + c.z)).toBe(true)
+        expect(Math.abs(c.x)).toBeLessThan(MAP.bound); expect(Number.isFinite(c.x + c.z)).toBe(true)
         if (c.life === 'alive' && !SPECIES[c.species].swims) expect(waterAt(c.x, c.z)).not.toBe('deep')
         expect(inHollow(c, -0.1)).toBe(false)
       }
     }
   })
   it('uses the specified rewards', () => {
-    for (const d of ['beetle', 'frog', 'spider'] as const) expect(SPECIES[d]).toMatchObject({ biomass: 3, heal: 10 })
-    expect(SPECIES.mantis).toMatchObject({ biomass: 8, heal: 20 }); expect(ORDINARY.reduce((n, o) => n + SPECIES[o].homes.length, 0)).toBe(20)
+    for (const d of DIETS) expect(SPECIES[d]).toMatchObject({ biomass: 3, heal: 10 })
+    expect(SPECIES.mantis).toMatchObject({ biomass: 8, heal: 20 }); expect(ORDINARY.reduce((n, o) => n + SPECIES[o].homes.length, 0)).toBe(49)
     expect(FORMS.armored2).toMatchObject({ threshold: 25, cost: 60 }); expect(FORMS.armored1).toMatchObject({ threshold: 8, cost: 20 })
   })
 })

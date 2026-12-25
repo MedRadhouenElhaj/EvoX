@@ -1,4 +1,4 @@
-"""Beetle, frog, spider, hunting mantis, bramble boar.
+"""Beetle, frog, spider, mantis, salamander, moth, scorpion, hornet, bramble boar.
 
 Usage: blender -b --factory-startup --python wildlife.py -- [species ...]
 """
@@ -287,7 +287,158 @@ def boar():
     clip(rig, 'death', {'root': {0: {}, 10: {'r': (-8, 0, 0)}, 24: {'r': (0, 40, 0), 'l': (-.5, 0, .1)}, 34: {'r': (0, 86, 0), 'l': (-1, 0, .55)}, 38: {'r': (0, 80, 0), 'l': (-1, 0, .55)}, 48: {'r': (0, 84, 0), 'l': (-1, 0, .55)}}, 'head': {0: {}, 10: {'r': (-24, 0, 0)}, 34: {'r': (10, 0, 0)}, 48: {'r': (14, 0, 0)}}})
 
 
-ALL = {'beetle': (beetle, 1.6, .3), 'frog': (frog, 1.6, .3), 'spider': (spider, 2.2, .4), 'mantis': (mantis, 3.6, .95), 'boar': (boar, 5.2, 1.0)}
+def salamander():
+    L = legs({'leg_f': ((.15, -.2, .17), (.33, -.28, .2), (.38, -.38, 0)), 'leg_h': ((.15, .2, .17), (.33, .26, .2), (.38, .2, 0))}, 1)
+    rig = make_rig('salamander_rig', {'root': (None, (0, 0, 0)), 'body': ('root', (0, 0, .2)), 'head': ('body', (0, -.32, .22)), 'tail': ('body', (0, .36, .2)), 'tip': ('tail', (0, .66, .2)), **leg_bones(L)})
+    me = Mesh()
+    leg_mesh(me, L, .055, '#3a1a1e')
+    spots = [V((.1, -.12, .36)), V((-.09, .06, .37)), V((.09, .22, .35)), V((-.1, -.26, .34)), V((.17, .05, .27)), V((-.18, .2, .26)), V((-.17, -.08, .27))]
+    def skin(p):
+        if p.z < .13:
+            return rgb('#ffb04a')
+        return rgb('#ff7a1f') if any((p - c).length < .085 for c in spots) else mix(rgb('#2a1218'), rgb('#6a2a2e'), (p.z - .12) / .25)
+    me.ball(skin, (0, 0, .22), (.21, .42, .16), bone='body', seg=20, ring=14)
+    me.ball(skin, (0, -.45, .25), (.21, .2, .14), bone='head', seg=16, ring=10)
+    me.tube([(0, .3, .22), (0, .5, .2), (0, .7, .2)], [.14, .1, .07], skin, 'tail', seg=9)
+    me.tube([(0, .68, .2), (0, .8, .26), (.03, .9, .42), (0, .94, .62)], [.075, .11, .075, 0], grad('#ffe66a', '#ff4a14', .24, .58), 'tip', seg=8, mat='gloss')
+    for s in (1, -1):
+        me.tube([(.05 * s, .74, .25), (.1 * s, .86, .36), (.12 * s, .9, .48)], [.05, .05, 0], grad('#ffd24a', '#ff5a14', .26, .46), 'tip', seg=6, mat='gloss')
+        me.ball('#ffc23a', (.135 * s, -.47, .35), .07, bone='head', seg=10, ring=8, mat='gloss')
+        me.ball('#120a0c', (.15 * s, -.525, .365), (.032, .025, .042), bone='head', seg=8, ring=6, mat='gloss')
+    for i in range(4):
+        y = -.22 + i * .15
+        me.tube([(0, y, .35), (0, y + .05, .47 - .02 * i)], [.045, 0], grad('#ff5a14', '#ffe66a', .36, .47), 'body', seg=5, mat='gloss')
+    me.object('salamander', rig)
+    diag = lambda n: (n[4] == 'f') == n.endswith('L')
+    clip(rig, 'idle', {'body': {0: {}, 30: {'s': (1.04, 1, 1.05)}, 60: {}}, 'tail': {0: {'r': (0, 0, 10)}, 30: {'r': (0, 0, -10)}, 60: {'r': (0, 0, 10)}}, 'tip': {0: {}, 10: {'s': 1.15}, 20: {}, 32: {'s': 1.2}, 46: {}, 60: {}}, 'head': {0: {}, 20: {'r': (0, 0, 14)}, 44: {'r': (0, 0, -12)}, 60: {}}})
+    clip(rig, 'move', {**gait(L, 12, 34, 14, diag), 'body': {0: {'r': (0, 0, 9)}, 6: {'r': (0, 0, -9)}, 12: {'r': (0, 0, 9)}}, 'tail': {0: {'r': (0, 0, -24)}, 6: {'r': (0, 0, 24)}, 12: {'r': (0, 0, -24)}}})
+    clip(rig, 'hurt', {'body': {0: {}, 3: {'l': (0, .06, .09), 'r': (-16, 0, 0)}, 9: {}}, 'tip': {0: {}, 3: {'s': 1.6}, 9: {}}})
+    clip(rig, 'death', {'root': {0: {}, 7: {'r': (0, 95, 0), 'l': (0, 0, .3)}, 14: {'r': (0, 180, 0), 'l': (0, 0, .4)}, 24: {'r': (0, 180, 0), 'l': (0, 0, .4)}}, 'tip': {0: {}, 24: {'s': .35}}})
+
+
+def moth():
+    rig = make_rig('moth_rig', {'root': (None, (0, 0, 0)), 'body': ('root', (0, 0, .26)), 'head': ('body', (0, -.2, .34)), 'wing_L': ('body', (.08, 0, .36)), 'wing_R': ('body', (-.08, 0, .36)), 'hind_L': ('body', (.07, .12, .33)), 'hind_R': ('body', (-.07, .12, .33))})
+    me = Mesh()
+    fuzz = lambda p: p * (1 + .09 * noise.noise(p * 7))
+    band = lambda p: rgb('#ffd98a') if math.sin(p.y * 26) > .25 else rgb('#fff8ea')
+    me.ball(band, (0, .14, .25), (.15, .27, .14), bone='body', seg=16, ring=12, deform=fuzz)
+    me.ball('#ffffff', (0, -.06, .3), (.19, .17, .17), bone='body', seg=16, ring=10, deform=fuzz)
+    me.ball('#f6e6ff', (0, -.24, .33), (.13, .11, .12), bone='head', seg=12, ring=9)
+    for s, t in ((1, 'L'), (-1, 'R')):
+        m = Matrix.Translation(V((.08 * s, -.02, .37))) @ Matrix.Diagonal((s, 1, 1, 1)) @ Euler((math.radians(-78), 0, math.radians(6))).to_matrix().to_4x4()
+        c0 = V((.42 * s, .0, .42))
+        def col(p, c0=c0):
+            d = (p - c0).length
+            return rgb('#5a4ac0') if d < .09 else rgb('#ffc23a') if d < .16 else mix(rgb('#cbb8ff'), rgb('#ffffff'), abs(p.x) * 1.6)
+        # Rings of triangles give the eyespot somewhere to live.
+        outline = [(0, 0), (.16, .2), (.42, .34), (.68, .3), (.72, .1), (.56, -.1), (.3, -.18), (.1, -.12)]
+        vs, fs, R = [], [], 5
+        cx, cz = .4, .08
+        for j in range(R + 1):
+            for x, z in outline:
+                k = j / R
+                vs += [(cx + (x - cx) * k, y, cz + (z - cz) * k) for y in (-.012, .012)]
+        n = len(outline)
+        idx = lambda j, i, l: (j * n + i % n) * 2 + l
+        for j in range(R):
+            for i in range(n):
+                fs.append([idx(j, i, 0), idx(j + 1, i, 0), idx(j + 1, i + 1, 0), idx(j, i + 1, 0)])
+                fs.append([idx(j, i, 1), idx(j, i + 1, 1), idx(j + 1, i + 1, 1), idx(j + 1, i, 1)])
+        me.add(vs, fs, col, 'wing_' + t, m=m, smooth=False)
+        m2 = Matrix.Translation(V((.07 * s, .12, .34))) @ Matrix.Diagonal((s, 1, 1, 1)) @ Euler((math.radians(-80), 0, math.radians(-26))).to_matrix().to_4x4()
+        me.fan([(0, 0), (.2, .16), (.42, .12), (.46, -.06), (.3, -.2), (.1, -.12)], .014, lambda p: mix(rgb('#ffe2a0'), rgb('#b9a4f6'), abs(p.x) * 2.2), 'hind_' + t, m=m2)
+        eye(me, (.085 * s, -.31, .36), .048, 'head', '#2a1a4a')
+        P = [V((.05 * s, -.3, .43)), V((.12 * s, -.4, .56)), V((.24 * s, -.44, .62))]
+        me.tube(P, [.014, .012, .008], '#8f7ae0', 'head', seg=4)
+        for k in range(4):
+            a = P[0].lerp(P[2], .3 + k * .22) + V((0, -.02, .05))
+            me.tube([a, a + V((.03 * s, -.07, .05))], [.011, .003], '#ffc23a', 'head', seg=4)
+        for y in (-.1, .04):
+            me.tube([(.08 * s, y, .18), (.14 * s, y - .02, .1), (.15 * s, y - .05, .0)], [.022, .018, .012], '#8f7ae0', 'body', seg=5)
+    me.object('moth', rig)
+    def flap(n, a, b):
+        k = {}
+        for s, t in ((1, 'L'), (-1, 'R')):
+            k['wing_' + t] = {0: {'r': (0, -a * s, 0)}, n // 2: {'r': (0, b * s, 0)}, n: {'r': (0, -a * s, 0)}}
+            k['hind_' + t] = {0: {'r': (0, -a * .7 * s, 0)}, n // 2: {'r': (0, b * .7 * s, 0)}, n: {'r': (0, -a * .7 * s, 0)}}
+        k['body'] = {0: {'l': (0, 0, -.03)}, n // 2: {'l': (0, 0, .04)}, n: {'l': (0, 0, -.03)}}
+        return k
+    clip(rig, 'idle', flap(16, 44, 22))
+    clip(rig, 'move', flap(8, 58, 34))
+    clip(rig, 'hurt', {'body': {0: {}, 3: {'l': (0, .1, .06), 'r': (-26, 0, 0)}, 9: {}}, 'wing_L': {0: {}, 3: {'r': (0, -70, 0)}, 9: {}}, 'wing_R': {0: {}, 3: {'r': (0, 70, 0)}, 9: {}}})
+    clip(rig, 'death', {'root': {0: {}, 8: {'r': (0, 60, 60), 'l': (0, 0, .2)}, 16: {'r': (0, 172, 120), 'l': (0, 0, .5)}, 24: {'r': (0, 180, 130), 'l': (0, 0, .46)}}, 'wing_L': {0: {}, 24: {'r': (0, -24, 0)}}, 'wing_R': {0: {}, 24: {'r': (0, 24, 0)}}})
+
+
+def scorpion():
+    L = legs({'leg_a': ((.26, -.2, .3), (.6, -.34, .42), (.78, -.46, 0)), 'leg_b': ((.28, .04, .3), (.66, .04, .44), (.86, .04, 0)), 'leg_c': ((.26, .28, .3), (.6, .42, .42), (.78, .58, 0))}, 1)
+    T = [V((0, .5, .36)), V((0, .92, .5)), V((0, 1.12, .92)), V((0, .98, 1.36)), V((0, .6, 1.6)), V((0, .3, 1.5))]
+    rig = make_rig('scorpion_rig', {'root': (None, (0, 0, 0)), 'body': ('root', (0, 0, .3)), 'tail_a': ('body', tuple(T[0])), 'tail_b': ('tail_a', tuple(T[2])), 'sting': ('tail_b', tuple(T[4])),
+                                    'claw_L': ('body', (.28, -.42, .3)), 'claw_R': ('body', (-.28, -.42, .3)), **leg_bones(L, 'body')})
+    me = Mesh()
+    shell = lambda p: mix(rgb('#34121a'), rgb('#a8322a'), (p.z - .15) / .4)
+    leg_mesh(me, L, .055, grad('#ff8a3a', '#5a1c20', 0, .42))
+    for y, w, h in ((-.34, .33, .19), (-.1, .38, .22), (.14, .36, .21), (.36, .28, .18)):
+        me.ball(shell, (0, y, .33), (w, .19, h), bone='body', seg=16, ring=10)
+        me.tube([(-w * .62, y + .1, .47), (0, y + .12, .33 + h * .98), (w * .62, y + .1, .47)], [.012, .03, .012], '#ff9a3a', 'body', seg=5, mat='gloss')
+    r = [.15, .15, .14, .125, .11]
+    for i in range(5):
+        a, b = T[i], T[i + 1]
+        bone = 'tail_a' if i < 2 else 'tail_b' if i < 4 else 'sting'
+        me.ball(shell if i < 1 else (lambda p: mix(rgb('#5a1c20'), rgb('#c2442e'), noise.noise(p * 4) + .5)), (a + b) / 2, (r[i], r[i] * 1.15, (b - a).length * .58), bone=bone, seg=12, ring=8, m=None, rot=tuple(math.degrees(x) for x in (b - a).to_track_quat('Z', 'Y').to_euler()))
+    me.ball('#ffb52e', (0, .26, 1.46), (.13, .15, .14), bone='sting', seg=12, ring=8, mat='gloss')
+    me.tube([(0, .2, 1.4), (0, .04, 1.28), (0, -.02, 1.06)], [.085, .05, 0], grad('#fff2b0', '#ff7a1f', 1.06, 1.4), 'sting', seg=8, mat='gloss')
+    for s, t in ((1, 'L'), (-1, 'R')):
+        me.tube([(.26 * s, -.4, .32), (.52 * s, -.56, .36), (.56 * s, -.8, .32)], [.08, .09, .08], '#8a2a28', 'claw_' + t, seg=8)
+        me.ball(grad('#7a2024', '#e0563a', .2, .5), (.55 * s, -.95, .33), (.17, .24, .15), bone='claw_' + t, seg=14, ring=9)
+        for d in (.09, -.09):
+            me.tube([(.55 * s + d, -1.08, .33), (.55 * s + d * 1.7, -1.28, .34), (.55 * s + d * .3, -1.46, .34)], [.085, .065, 0], grad('#ffe0b0', '#d8502e', .2, .42), 'claw_' + t, seg=7)
+        eye(me, (.09 * s, -.5, .44), .05, 'body', '#ffe14a', False)
+        me.ball('#1a0a0c', (.095 * s, -.545, .45), .024, bone='body', seg=6, ring=5, mat='gloss')
+    me.object('scorpion', rig)
+    alt = lambda n: ((ord(n[4]) - 97) % 2 == 0) == n.endswith('L')
+    clip(rig, 'idle', {'tail_a': {0: {}, 30: {'r': (5, 0, 4)}, 60: {}}, 'tail_b': {0: {}, 30: {'r': (-6, 0, 0)}, 60: {}}, 'claw_L': {0: {}, 18: {'r': (0, 0, 10)}, 30: {}, 60: {}}, 'claw_R': {0: {}, 40: {'r': (0, 0, -10)}, 52: {}, 60: {}}})
+    clip(rig, 'move', {**gait(L, 12, 18, 12, alt), 'tail_a': {0: {'r': (0, 0, 6)}, 6: {'r': (0, 0, -6)}, 12: {'r': (0, 0, 6)}}})
+    clip(rig, 'attack', {'body': {0: {}, 12: {'l': (0, .14, -.06), 'r': (-6, 0, 0)}, 16: {'l': (0, -.2, 0), 'r': (6, 0, 0)}, 26: {}}, 'tail_a': {0: {}, 12: {'r': (-24, 0, 0)}, 16: {'r': (44, 0, 0)}, 19: {'r': (44, 0, 0)}, 26: {}},
+                         'tail_b': {0: {}, 12: {'r': (-14, 0, 0)}, 16: {'r': (34, 0, 0)}, 19: {'r': (34, 0, 0)}, 26: {}}, 'claw_L': {0: {}, 12: {'r': (0, 0, 30)}, 16: {'r': (0, 0, -14)}, 26: {}}, 'claw_R': {0: {}, 12: {'r': (0, 0, -30)}, 16: {'r': (0, 0, 14)}, 26: {}}})
+    clip(rig, 'hurt', {'body': {0: {}, 3: {'l': (0, .12, -.06), 'r': (-10, 0, 0)}, 9: {}}, 'tail_a': {0: {}, 3: {'r': (-18, 0, 0)}, 9: {}}})
+    clip(rig, 'death', {'root': {0: {}, 8: {'r': (0, 60, 0), 'l': (0, 0, .4)}, 16: {'r': (0, 178, 0), 'l': (0, 0, .62)}, 26: {'r': (0, 180, 0), 'l': (0, 0, .6)}}, 'tail_a': {0: {}, 16: {'r': (-60, 0, 0)}, 26: {'r': (-66, 0, 0)}}, 'tail_b': {0: {}, 16: {'r': (-40, 0, 0)}, 26: {'r': (-44, 0, 0)}},
+                        **{n: {0: {}, 14: {}, 26: {'r': (0, 30 if n.endswith('L') else -30, 0)}} for n in L}})
+
+
+def hornet():
+    rig = make_rig('hornet_rig', {'root': (None, (0, 0, 0)), 'body': ('root', (0, 0, .5)), 'head': ('body', (0, -.34, .58)), 'abdomen': ('body', (0, .22, .5)), 'legs': ('body', (0, 0, .36)), 'wing_L': ('body', (.1, 0, .72)), 'wing_R': ('body', (-.1, 0, .72))})
+    me = Mesh()
+    me.ball(grad('#3a2f6a', '#8f86d8', .3, .75), (0, -.02, .54), (.24, .29, .23), bone='body', seg=16, ring=12, deform=lambda p: p * (1 + .06 * noise.noise(p * 8)))
+    bands = lambda p: rgb('#ffd23a') if math.sin((p.y - .2) * 19) > 0 else rgb('#241d4a')
+    def taper(p):
+        k = 1 - .38 * max(0, p.y) ** 2
+        return V((p.x * k, p.y, p.z * k))
+    me.ball(bands, (0, .6, .46), (.25, .43, .24), rot=(-14, 0, 0), bone='abdomen', seg=18, ring=20, deform=taper)
+    me.tube([(0, .98, .37), (0, 1.14, .3), (0, 1.32, .2)], [.075, .045, 0], grad('#fff6d0', '#ff8a3a', .2, .4), 'abdomen', seg=7, mat='gloss')
+    me.ball(grad('#e0a01a', '#ffe27a', .4, .75), (0, -.42, .58), (.2, .16, .19), bone='head', seg=14, ring=10)
+    for s, t in ((1, 'L'), (-1, 'R')):
+        me.ball('#5a1030', (.14 * s, -.48, .64), (.085, .09, .13), bone='head', seg=12, ring=8, mat='gloss')
+        me.ball('#ffffff', (.16 * s, -.56, .7), .025, bone='head', seg=6, ring=5, mat='gloss')
+        me.tube([(.06 * s, -.5, .72), (.12 * s, -.66, .88), (.2 * s, -.84, .86)], [.024, .018, .01], '#241d4a', 'head', seg=5)
+        me.tube([(.07 * s, -.54, .47), (.1 * s, -.66, .4), (.02 * s, -.7, .34)], [.045, .032, 0], '#ff8a3a', 'head', seg=6)
+        for y, a in ((-.14, -.14), (.02, 0), (.16, .14)):
+            me.tube([(.12 * s, y, .38), (.36 * s, y + a, .32), (.42 * s, y + a * 1.6, 0)], [.036, .03, .012], '#ffb52e', 'legs', seg=5)
+        for k, (yaw, L) in enumerate(((10, .95), (-24, .66))):
+            m = Matrix.Translation(V((.1 * s, .02 + .1 * k, .72))) @ Matrix.Diagonal((s, 1, 1, 1)) @ Euler((math.radians(-72), 0, math.radians(-yaw))).to_matrix().to_4x4()
+            me.fan([(0, 0), (L * .3, .12), (L * .75, .17), (L, .06), (L * .8, -.08), (L * .3, -.06)], .012, lambda p: mix(rgb('#c9f2ff'), rgb('#ffffff'), abs(p.x)), 'wing_' + t, m=m)
+    me.object('hornet', rig)
+    def buzz(n, a=34):
+        reps = range(0, n + 1, 2)
+        return {'wing_L': {f: {'r': (0, -a if (f // 2) % 2 else a * .6, 0)} for f in reps}, 'wing_R': {f: {'r': (0, a if (f // 2) % 2 else -a * .6, 0)} for f in reps}}
+    clip(rig, 'idle', {**buzz(32), 'body': {0: {}, 16: {'l': (0, 0, .07)}, 32: {}}, 'abdomen': {0: {}, 16: {'r': (8, 0, 0)}, 32: {}}, 'legs': {0: {}, 16: {'r': (8, 0, 0)}, 32: {}}})
+    clip(rig, 'move', {**buzz(16), 'body': {0: {'r': (12, 0, 0)}, 8: {'r': (15, 0, 3), 'l': (0, 0, .05)}, 16: {'r': (12, 0, 0)}}, 'legs': {0: {'r': (28, 0, 0)}, 16: {'r': (28, 0, 0)}}})
+    clip(rig, 'attack', {**buzz(24, 44), 'body': {0: {}, 11: {'r': (-34, 0, 0), 'l': (0, .2, .14)}, 14: {'r': (20, 0, 0), 'l': (0, -.2, 0)}, 24: {}}, 'abdomen': {0: {}, 11: {'r': (-60, 0, 0)}, 14: {'r': (-84, 0, 0), 's': (1, 1.1, 1)}, 24: {}}})
+    clip(rig, 'hurt', {**buzz(8), 'body': {0: {}, 3: {'l': (0, .14, .04), 'r': (-24, 0, 10)}, 8: {}}})
+    clip(rig, 'death', {'root': {0: {}, 8: {'r': (0, 80, 40), 'l': (0, 0, .4)}, 16: {'r': (0, 176, 60), 'l': (0, 0, .92)}, 26: {'r': (0, 180, 60), 'l': (0, 0, .9)}}, 'abdomen': {0: {}, 26: {'r': (-44, 0, 0)}}})
+
+
+ALL = {'beetle': (beetle, 1.6, .3), 'frog': (frog, 1.6, .3), 'spider': (spider, 2.2, .4), 'mantis': (mantis, 3.6, .95), 'boar': (boar, 5.2, 1.0),
+       'salamander': (salamander, 2.0, .3), 'moth': (moth, 2.0, .35), 'scorpion': (scorpion, 3.6, .7), 'hornet': (hornet, 3.0, .6)}
 
 
 def build(n):
@@ -303,7 +454,7 @@ def build(n):
         preview(os.path.join(shots, n + '_b.png'), 300, (0, 0, z), d, 90, 8)
         preview(os.path.join(shots, n + '_c.png'), 300, (0, 0, z), d, 200, 50)
         rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
-        for tag, act, fr in (('d', 'move', 3), ('e', {'beetle': 'hurt', 'frog': 'hop', 'boar': 'stomp'}.get(n, 'attack'), {'beetle': 3, 'frog': 5, 'spider': 7, 'mantis': 13, 'boar': 20}[n]), ('f', 'death', 60)):
+        for tag, act, fr in (('d', 'move', 3), ('e', {'beetle': 'hurt', 'frog': 'hop', 'boar': 'stomp', 'salamander': 'hurt', 'moth': 'hurt'}.get(n, 'attack'), {'beetle': 3, 'frog': 5, 'spider': 7, 'mantis': 13, 'boar': 20, 'salamander': 3, 'moth': 3, 'scorpion': 15, 'hornet': 13}[n]), ('f', 'death', 60)):
             a = bpy.data.actions[act]
             rig.animation_data.action = a
             rig.animation_data.action_slot = a.slots[0]
