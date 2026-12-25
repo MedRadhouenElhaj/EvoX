@@ -84,6 +84,28 @@ describe('combat and consuming', () => {
     const s = empty(), c = put(s, 'spider', 0, 4.3); s.player.facing = Math.PI; c.mood = 'recover'
     run(s, 0.2, { ...NO_INPUT, attack: true }); expect(c.health).toBe(SPECIES.spider.health - 12)
   })
+  it('holding inhales: prey is dragged in, swallowed whole, and rewarded once', () => {
+    const s = empty(), c = put(s, 'beetle', 0, -1.5), ev = run(s, 1.6, { ...NO_INPUT, attack: true })
+    expect(ev.filter(e => e.type === 'gulp')).toHaveLength(1); expect(ev.filter(e => e.type === 'kill')).toHaveLength(1); expect(ev.filter(e => e.type === 'consume')).toHaveLength(1)
+    expect(c.life).toBe('consumed'); expect(s.progress).toMatchObject({ biomass: 3, diet: { beetle: 1 } })
+  })
+  it('a killing bite leaves prey close enough to eat; a survivor is shoved back', () => {
+    const bite = (hp: number) => { const s = empty(), c = put(s, 'beetle', 0, 1.6); c.health = hp; c.mood = 'recover'; c.t = 9; run(s, 0.05, { ...NO_INPUT, attack: true }); const z = c.z; const ev = run(s, 1.2); return { ate: ev.some(e => e.type === 'consume'), moved: z - c.z } }
+    expect(bite(1).ate).toBe(true); expect(bite(36)).toMatchObject({ ate: false }); expect(bite(36).moved).toBeGreaterThan(0.4)
+  })
+  it('a tap only bites, and inhaling misses what is behind or out of range', () => {
+    const s = empty(), c = put(s, 'beetle', 0, -1.5); run(s, 0.1, { ...NO_INPUT, attack: true }); run(s, 1); expect(c.life).toBe('alive')
+    const q = empty(), back = put(q, 'spider', 0, 6), far = put(q, 'beetle', 0, -8); back.health = 5; back.mood = 'recover'; run(q, 0.9, { ...NO_INPUT, attack: true })
+    expect(back.life).toBe('alive'); expect(far.life).toBe('alive')
+  })
+  it('big creatures must be weakened first, and the boar never fits', () => {
+    for (const [sp, share] of [['spider', 0.5], ['mantis', 0.25]] as const) {
+      const s = empty(), c = put(s, sp, 0, -1); c.mood = 'recover'; expect(s.gulpable(c)).toBe(false)
+      c.health = SPECIES[sp].health * share; expect(run(s, 1.4, { ...NO_INPUT, attack: true }).some(e => e.type === 'gulp')).toBe(true)
+    }
+    const s = empty(), b = put(s, 'boar', 0, 0); b.health = 1e6; b.home = { x: 0, z: 0, r: 0 }; b.mood = 'recover'
+    const ev = run(s, 2, { ...NO_INPUT, attack: true }); expect(ev.some(e => e.type === 'gulp')).toBe(false); expect(ev.filter(e => e.type === 'hit').length).toBeGreaterThanOrEqual(3)
+  })
   it('consumes remains automatically after 0.6 s, once, with capped healing', () => {
     const s = empty(), c = put(s, 'beetle', 0, 2); s.progress.health = 95
     s.damage(c, 999); expect(c.life).toBe('remains')

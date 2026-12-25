@@ -143,8 +143,9 @@ export class UI {
     const t = this.touch, key = (k: string) => `<kbd>${k}</kbd>`, p = sim.player
     if (!p.alive || !this.boss.hidden) return null
     if (!taught.includes('move')) return t ? 'Drag on the left side to move.' : `Move with ${key('W')} ${key('A')} ${key('S')} ${key('D')} or the arrow keys.`
-    if (!taught.includes('attack')) return sim.nearest(5, Math.PI) ? (t ? 'Hold Attack to bite the nearest creature.' : `Hold ${key('Space')} or the mouse button to bite.`) : 'Leave the hollow and follow the path. Beetles graze nearby.'
-    if (!taught.includes('consume')) return sim.creatures.some(c => c.life === 'remains') ? 'Stay close to the remains to consume them.' : 'Bite a beetle until it stops moving.'
+    if (!taught.includes('attack')) return sim.nearest(5, Math.PI) ? (t ? 'Tap Attack to chomp.' : `Tap ${key('Space')} or click to chomp.`) : 'Leave the hollow and follow the path. Beetles graze nearby.'
+    if (!taught.includes('inhale')) return t ? 'Now hold Attack to inhale small prey and swallow it whole.' : `Now hold ${key('Space')} to inhale small prey and swallow it whole.`
+    if (!taught.includes('consume')) return sim.creatures.some(c => c.life === 'remains') ? 'Stay close to the remains to consume them.' : 'Inhale a beetle, or chomp it until it stops moving.'
     if (!taught.includes('evolve') && sim.progress.unlocked.length > 1 && sim.progress.biomass >= 15) return sim.safe ? (sim.inCombat ? 'Wait for the danger to pass, then evolve.' : null) : 'You can evolve. Return to the root hollow, the bright ring on your map.'
     if (!taught.includes('ability') && sim.form.ability) return t ? `Tap ${ABILITY_NAME[sim.form.ability]} to use your new ability.` : `Press ${key('E')} to ${sim.form.ability === 'venom' ? 'spit venom' : sim.form.ability}.`
     return null

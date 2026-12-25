@@ -4,6 +4,9 @@ export const BALANCE = {
   maxCatchUpSteps: 5,
   player: { radius: 0.5, speed: 4, shallowFactor: 0.8, maxHealth: 100 },
   attack: { damage: 12, cooldown: 0.55, reach: 1.5, halfArc: 1.1, windup: 0.12 },
+  /** Tapping bites: a short lunge and a shove. Holding inhales, unless something too big to swallow is in biting reach. */
+  chomp: { lunge: 4.5, shove: 0.55 },
+  inhale: { delay: 0.2, range: 5.5, halfArc: 0.62, pull: 7.5, tug: 1.6, moveFactor: 0.55, mouth: 0.75, swallow: 0.35 },
   consume: { time: 0.6, range: 1.5, remainsLife: 45 },
   death: { biomassLoss: 0.2, transition: 2.2 },
   outOfCombatDelay: 3,

@@ -24,6 +24,8 @@ let introOn = false
 let victoryIn = 0
 let checkpoint = 0
 let moved = 0
+/** Brief freeze on impact, so bites and gulps land with weight. */
+let hitStop = 0
 const stats = { fps: 0, frame: 0, worst: 0, auto: 'high' as Quality, scale: 1 }
 
 const save = () => store.save(sim.progress, settings, taught)
@@ -98,7 +100,8 @@ function frame(now: number) {
     if (intro <= 0) endIntro()
   }
   const stop = paused() || intro > 0
-  if (!stop) {
+  hitStop = Math.max(0, hitStop - real)
+  if (!stop && hitStop === 0) {
     // Cap catch-up so a long interruption never fast-forwards the fight.
     acc = Math.min(acc + real, B.step * B.maxCatchUpSteps)
     while (acc >= B.step) {
@@ -126,7 +129,8 @@ function pump() {
     view.handle(e, sim)
     ui.handle(e, sim)
     if (e.type === 'save') save()
-    if (e.type === 'hit' && !e.poison) teach('attack')
+    if (e.type === 'hit' && !e.poison) { teach('attack'); hitStop = 0.05 }
+    if (e.type === 'gulp') { teach('attack'); teach('inhale'); hitStop = 0.07 }
     if (e.type === 'consume') teach('consume')
     if (e.type === 'ability') teach('ability')
     if (e.type === 'victory') victoryIn = 2.6

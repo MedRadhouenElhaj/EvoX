@@ -76,7 +76,7 @@ export class RunBot {
     if (!prey) { this.go(SPECIES[this.diet].homes[0], i); return i }
     const gap = dist(p, prey) - SPECIES[prey.species].radius
     if (gap > 1) this.go(prey, i)
-    i.attack = gap < 1.5
+    i.attack = gap < (s.gulpable(prey) ? 4 : 1.5)
     i.ability = !!FORMS[g.form].ability && gap < 4 && s.form.ability !== 'leap'
     return i
   }

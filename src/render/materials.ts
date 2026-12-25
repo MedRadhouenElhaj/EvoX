@@ -1,4 +1,4 @@
-import { Color, MeshPhysicalMaterial, MeshStandardMaterial, ShaderMaterial, Vector2, Vector3, type Material } from 'three'
+import { Color, DoubleSide, MeshPhysicalMaterial, MeshStandardMaterial, ShaderMaterial, Vector2, Vector3, type Material } from 'three'
 import { MAP } from '../data/world'
 
 /** Shared by every patched material. */
@@ -88,6 +88,24 @@ export function waterMaterial() {
         gl_FragColor = vec4(mix(c, uFog, smoothstep(uFogD.x, uFogD.y, vD)), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+      }`,
+  })
+}
+
+/** Swirling wind funnel. y in object space is lost after the rotation, so uv.y runs mouth (1) to far end (0). */
+export function vortexMaterial() {
+  return new ShaderMaterial({
+    transparent: true, depthWrite: false, side: DoubleSide,
+    uniforms: { uTime: U.time, uOn: { value: 0 } },
+    vertexShader: 'varying vec2 vU; void main(){ vU = uv; vec3 q = position; float far = 1. - uv.y; q.y = q.y * mix(1., .5, far) + far * .95; gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.); }',
+    fragmentShader: `uniform float uTime, uOn; varying vec2 vU;
+      void main(){
+        float far = 1. - vU.y;
+        float a = vU.x * 6.28318 + far * 5.5 + uTime * 11.;
+        float band = smoothstep(.55, .95, sin(a * 3.)) + .6 * smoothstep(.8, 1., sin(a * 5. + 1.7));
+        float ring = smoothstep(.8, 1., sin(far * 16. + uTime * 20.)) * .35;
+        float fade = smoothstep(1., .45, far) * smoothstep(0., .08, far);
+        gl_FragColor = vec4(mix(vec3(1.), vec3(.72, 1., .93), far), (band * .55 + ring + .07) * fade * uOn);
       }`,
   })
 }

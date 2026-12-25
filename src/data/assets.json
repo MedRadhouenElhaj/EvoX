@@ -1,5 +1,5 @@
 {
-  "playerClips": ["idle", "move", "attack", "hurt", "consume", "evolve", "death"],
+  "playerClips": ["idle", "move", "attack", "inhale", "hurt", "consume", "evolve", "death"],
   "models": {
     "slime": { "file": "models/slime.glb", "kind": "player", "clips": [], "maxTris": 8000, "maxMats": 3 },
     "armored1": { "file": "models/armored1.glb", "kind": "player", "clips": ["charge"], "maxTris": 8000, "maxMats": 3 },

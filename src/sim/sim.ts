@@ -28,6 +28,8 @@ export interface Creature extends Vec {
   venom: { left: number; dps: number; slow: number } | null
   moving: boolean
   hurtAt: number
+  /** Last moment an inhale had hold of it. */
+  pulledAt: number
   /** Boar only. */
   charge?: { dx: number; dz: number; left: number; hit: boolean; chain: number }
   hop?: number
@@ -36,7 +38,7 @@ export interface Creature extends Vec {
 export interface Projectile extends Vec { id: number; dx: number; dz: number; left: number; stage: 0 | 1 }
 
 export type SimEvent =
-  | { type: 'swing' } | { type: 'hit'; id: number; x: number; z: number; amount: number; poison?: boolean }
+  | { type: 'swing' } | { type: 'gulp'; id: number; x: number; z: number } | { type: 'hit'; id: number; x: number; z: number; amount: number; poison?: boolean }
   | { type: 'hurt'; amount: number; x: number; z: number } | { type: 'kill'; id: number; species: SpeciesId }
   | { type: 'consume'; species: SpeciesId; diet: Diet | null; biomass: number; heal: number; x: number; z: number }
   | { type: 'unlock'; form: FormId } | { type: 'evolve'; form: FormId } | { type: 'death'; lost: number } | { type: 'respawn' }
@@ -60,7 +62,7 @@ export class Sim {
   progress: Progress
   player = {
     x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, moving: false, water: 'land' as Water,
-    attackCd: 0, pendingHit: 0, abilityCd: 0, action: null as Action | null, deadFor: 0, consuming: null as { id: number; t: number } | null,
+    attackCd: 0, pendingHit: 0, held: 0, inhaling: false, /** Mouth full after a gulp: no biting or inhaling. */ swallow: 0, abilityCd: 0, action: null as Action | null, deadFor: 0, consuming: null as { id: number; t: number } | null,
   }
   private respawns: { species: SpeciesId; home: number; t: number }[] = []
   private lastCombat = -99
@@ -98,7 +100,7 @@ export class Sim {
   spawn(species: SpeciesId, home: number): Creature {
     const def = SPECIES[species], h = def.homes[home]
     const p = species === 'boar' ? { x: h.x, z: h.z } : this.pointNear(h, h.r, def.radius, species === 'frog')
-    const c: Creature = { id: this.nextId++, species, home: h, ...p, facing: species === 'boar' ? 0 : this.rand() * 6.28, health: def.health, life: 'alive', mood: 'idle', t: this.rand() * 2, deadFor: 0, target: null, path: [], repath: 0, venom: null, moving: false, hurtAt: -9 }
+    const c: Creature = { id: this.nextId++, species, home: h, ...p, facing: species === 'boar' ? 0 : this.rand() * 6.28, health: def.health, life: 'alive', mood: 'idle', t: this.rand() * 2, deadFor: 0, target: null, path: [], repath: 0, venom: null, moving: false, hurtAt: -9, pulledAt: -9 }
     this.creatures.push(c)
     return c
   }
@@ -129,40 +131,93 @@ export class Sim {
     p.abilityCd = Math.max(0, p.abilityCd - dt)
     if (!p.alive) {
       p.deadFor += dt
-      p.moving = false
+      p.moving = p.inhaling = false
       if (p.deadFor >= B.death.transition) this.respawnPlayer()
       return
     }
     p.water = waterAt(p.x, p.z)
+    p.held = input.attack ? p.held + dt : 0
+    p.swallow = Math.max(0, p.swallow - dt)
+    p.inhaling = false
     if (p.action) return this.stepAction(dt)
+    // Holding on something too big to swallow keeps biting; otherwise a hold becomes an inhale.
+    const big = this.nearest(B.attack.reach, B.attack.halfArc)
+    p.inhaling = p.held > B.inhale.delay && p.swallow === 0 && p.pendingHit === 0 && !(big && !this.gulpable(big))
     const len = Math.hypot(input.x, input.z)
     p.moving = len > 0.15
     if (p.moving) {
       const k = Math.min(1, len), f = this.form
       const speed = p.water === 'land' ? B.player.speed : f.canSwim ? f.swimSpeed : B.player.speed * B.player.shallowFactor
+      const drag = p.inhaling ? B.inhale.moveFactor : 1
       p.facing = turn(p.facing, Math.atan2(input.x, input.z), 14 * dt)
-      const hit = moveBody(p, (input.x / len) * k * speed * dt, (input.z / len) * k * speed * dt, B.player.radius, f.canSwim)
+      const hit = moveBody(p, (input.x / len) * k * speed * drag * dt, (input.z / len) * k * speed * drag * dt, B.player.radius, f.canSwim)
       if (hit === 'deep' && this.time - this.lastDeepNote > 4) { this.lastDeepNote = this.time; this.emit({ type: 'deep-water' }) }
     }
     this.separate()
-    if (input.attack && p.attackCd === 0 && p.pendingHit === 0) {
+    if (p.inhaling) this.inhale(dt)
+    else if (input.attack && p.swallow === 0 && p.attackCd === 0 && p.pendingHit === 0) {
       if (!p.moving) { const n = this.nearest(B.attack.reach, Math.PI); if (n) p.facing = angleTo(p, n) }
       p.attackCd = B.attack.cooldown
       p.pendingHit = B.attack.windup
       this.emit({ type: 'swing' })
     }
     if (p.pendingHit > 0) {
+      // Lunge into the bite, stopping at the target's skin.
+      const ahead = this.nearest(B.attack.reach + 0.6, B.attack.halfArc), room = ahead ? dist(p, ahead) - SPECIES[ahead.species].radius - B.player.radius : 1
+      const d = Math.min(B.chomp.lunge * dt, Math.max(0, room))
+      moveBody(p, Math.sin(p.facing) * d, Math.cos(p.facing) * d, B.player.radius, this.form.canSwim)
       p.pendingHit = Math.max(0, p.pendingHit - dt)
-      if (p.pendingHit === 0) { const t = this.nearest(B.attack.reach, B.attack.halfArc); if (t) this.damage(t, B.attack.damage) }
+      if (p.pendingHit === 0) {
+        const t = this.nearest(B.attack.reach, B.attack.halfArc)
+        if (t) {
+          const s = SPECIES[t.species], a = angleTo(p, t), k = t.species === 'boar' ? 0 : B.chomp.shove
+          this.damage(t, B.attack.damage)
+          // A killing bite leaves the meal in reach.
+          if (k && t.life === 'alive') moveBody(t, Math.sin(a) * k, Math.cos(a) * k, s.radius, s.swims, true)
+        }
+      }
     }
     if (input.ability && p.abilityCd === 0) this.useAbility()
   }
+
+  gulpable(c: Creature) { const d = SPECIES[c.species]; return c.life === 'alive' && c.health <= d.health * d.gulpAt }
+
+  /** Drags in whatever is ahead. Prey that is small or weak enough is swallowed whole at the mouth. */
+  private inhale(dt: number) {
+    const p = this.player, I = B.inhale
+    for (const c of [...this.creatures]) {
+      if (c.life === 'consumed' || c.species === 'boar') continue
+      const d = SPECIES[c.species], gap = dist(p, c), a = angleTo(c, p)
+      if (gap > I.range + d.radius || (gap > 1.2 && Math.abs(wrap(angleTo(p, c) - p.facing)) > I.halfArc)) continue
+      const weak = c.life === 'remains' || this.gulpable(c)
+      // Slow at the edge, irresistible up close.
+      const v = weak ? I.pull * (1.15 - 0.75 * Math.min(1, gap / I.range)) : I.tug
+      const step = Math.min(v * dt, Math.max(0, gap - (weak ? 0.2 : d.radius + B.player.radius)))
+      moveBody(c, Math.sin(a) * step, Math.cos(a) * step, weak ? 0.2 : d.radius, d.swims, true)
+      if (c.life === 'alive') {
+        this.lastCombat = this.time
+        if (!d.hostile && c.mood !== 'flee') this.setMood(c, 'flee', 2.4)
+        else if (d.hostile && !this.hunting(c) && !this.safe) this.setMood(c, 'pursue')
+      }
+      if (!weak) continue
+      c.pulledAt = this.time
+      c.hop = undefined
+      if (dist(p, c) > I.mouth + B.player.radius * 0.5) continue
+      p.swallow = I.swallow
+      this.emit({ type: 'gulp', id: c.id, x: c.x, z: c.z })
+      if (c.life === 'alive') this.defeat(c)
+      this.consume(c)
+      return
+    }
+  }
+  /** Caught in the current: helpless until it breaks. */
+  pulled(c: Creature) { return this.time - c.pulledAt < 0.1 }
 
   /** Large creatures block the player; small ones are nudged aside. */
   private separate() {
     const p = this.player
     for (const c of this.creatures) {
-      if (c.life !== 'alive') continue
+      if (c.life !== 'alive' || this.pulled(c)) continue
       const m = SPECIES[c.species].radius + B.player.radius * 0.8, dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz) || 1e-6
       if (d >= m) continue
       const push = m - d
@@ -296,6 +351,11 @@ export class Sim {
       else if (c.mood !== 'flee') this.setMood(c, 'flee')
       return
     }
+    this.defeat(c)
+  }
+
+  /** alive -> remains, once. */
+  private defeat(c: Creature) {
     c.health = 0
     c.life = 'remains'
     c.deadFor = 0
@@ -393,6 +453,7 @@ export class Sim {
     }
     c.t -= dt
     c.moving = false
+    if (this.pulled(c)) { c.moving = true; return }
     const slow = c.venom ? 1 - c.venom.slow * (c.species === 'boar' ? 0.5 : 1) : 1
     if (c.species === 'boar') this.stepBoar(c, dt, slow)
     else if (c.species === 'frog') this.stepFrog(c, dt, slow)

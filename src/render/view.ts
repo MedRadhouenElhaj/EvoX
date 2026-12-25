@@ -1,5 +1,5 @@
 import {
-  NeutralToneMapping, AdditiveBlending, CircleGeometry, Color, DirectionalLight, DoubleSide, DynamicDrawUsage, Fog, Group, HemisphereLight, InstancedMesh, Matrix4,
+  NeutralToneMapping, AdditiveBlending, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, DynamicDrawUsage, Fog, Group, HemisphereLight, InstancedMesh, Matrix4,
   Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Quaternion, RingGeometry, Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLRenderer, type Material,
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -21,7 +21,7 @@ const VIEW_RADIUS = 36
 
 interface Kind { props: Prop[]; mats: Matrix4[]; inst: InstancedMesh[] }
 interface Actor { id: number; species: SpeciesId; group: Group; anim: Anim; px: number; pz: number; pf: number; f: number; mood: string; dead: boolean; fade: number }
-interface Particle { p: Vector3; v: Vector3; life: number; max: number; size: number; color: Color; gravity: number }
+interface Particle { p: Vector3; v: Vector3; life: number; max: number; size: number; color: Color; gravity: number; /** Drawn into the slime's mouth. */ sucked?: boolean }
 
 const mixAngle = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
 const Y = new Vector3(0, 1, 0)
@@ -50,6 +50,9 @@ export class View {
   private water: ShaderMaterial
   private leap: Mesh; private lane: Mesh; private stomp: Mesh; private eat: Mesh; private eatFill: ShaderMaterial
   private safeRing: Mesh
+  private vortex: Mesh
+  private suck = 0
+  private streak = 0
   private shots: Mesh[] = []
   private shakeAmt = 0
   private hitFlash = 0
@@ -106,6 +109,11 @@ export class View {
     this.eat = new Mesh(eg, this.eatFill)
     this.eat.visible = false; this.eat.position.y = 0.1; this.eat.renderOrder = 5
     this.scene.add(this.eat)
+
+    this.vortex = new Mesh(new CylinderGeometry(0.2, 2.5, 4.6, 30, 10, true).translate(0, -2.3, 0).rotateX(-Math.PI / 2), M.vortexMaterial())
+    this.vortex.position.set(0, 0.42, 0.62)
+    this.vortex.renderOrder = 4
+    this.playerRoot.add(this.vortex)
 
     this.partMesh = new InstancedMesh(new SphereGeometry(1, 7, 5), new MeshBasicMaterial({ toneMapped: false }), 160)
     this.partMesh.instanceMatrix.setUsage(DynamicDrawUsage)
@@ -200,9 +208,11 @@ export class View {
     const p = sim.player, me = this.forms.get(sim.progress.form)!
     switch (e.type) {
       case 'swing': me.anim.once('attack', 0.42); break
+      case 'gulp': this.shake(0.07); break
       case 'hit': {
         const c = sim.creatures.find(q => q.id === e.id), a = this.actors.get(e.id), h = c ? SPECIES[c.species].radius : 0.5
-        this.burst(e.x, 0.3 + h * 0.6, e.z, e.poison ? 3 : 7, e.poison ? ['#c46bff', '#d9ff4a'] : ['#ffffff', '#fff0a8'], e.poison ? 1.2 : 3, 0.07, 0.45, e.poison ? -1 : 8)
+        this.burst(e.x, 0.3 + h * 0.6, e.z, e.poison ? 3 : 12, e.poison ? ['#c46bff', '#d9ff4a'] : ['#ffffff', '#fff0a8', '#ffb35c'], e.poison ? 1.2 : 4.4, e.poison ? 0.07 : 0.1, 0.45, e.poison ? -1 : 8)
+        if (!e.poison) this.shake(0.05)
         if (!e.poison && a && c && c.life === 'alive' && (c.mood === 'idle' || c.mood === 'wander' || c.mood === 'flee' || c.mood === 'pursue' || c.mood === 'recover') && c.species !== 'boar') a.anim.once('hurt')
         break
       }
@@ -275,9 +285,11 @@ export class View {
       const on = id === sim.progress.form
       f.group.visible = on
       if (!on) continue
-      f.anim.loop(p.moving ? 'move' : 'idle', p.moving ? (w === 'land' ? 1.25 : 0.9) : 1)
+      if (p.inhaling) f.anim.cut('attack')
+      f.anim.loop(p.inhaling ? 'inhale' : p.moving ? 'move' : 'idle', p.inhaling ? 1.2 : p.moving ? (w === 'land' ? 1.25 : 0.9) : 1, p.inhaling ? 0.07 : 0.15)
       f.anim.update(frozen && f.anim.playing !== 'evolve' ? 0 : dt)
     }
+    this.inhaleFx(p.inhaling && !frozen, x, z, dt)
     // Creatures
     const seen = new Set<number>()
     for (const c of sim.creatures) {
@@ -291,9 +303,14 @@ export class View {
       a.f = mixAngle(a.f, mixAngle(a.pf, c.facing, alpha), Math.min(1, dt * 16))
       a.group.position.set(cx, hopY + (water === 'deep' ? -0.32 : water === 'shallow' ? -0.2 : 0), cz)
       a.group.rotation.y = a.f
+      // Sucked prey stretches towards the mouth, spins and shrinks to fit.
+      const pull = sim.pulled(c) ? Math.max(0, 1 - Math.max(0, Math.hypot(cx - x, cz - z) - 0.8) / 2.4) : 0
       const eaten = p.consuming?.id === c.id ? 1 - 0.55 * (p.consuming.t / BALANCE.consume.time) : 1
       const late = c.life === 'remains' && c.species !== 'boar' ? Math.min(1, (BALANCE.consume.remainsLife - c.deadFor) / 2) : 1
-      a.group.scale.setScalar(Math.max(0.01, eaten * late))
+      const k = Math.max(0.01, eaten * late) * (1 - 0.68 * pull)
+      a.group.scale.set(k, k, k * (1 + (sim.pulled(c) ? 0.35 : 0)))
+      a.group.position.y += pull * 0.4
+      a.group.rotation.set(0, sim.pulled(c) ? Math.atan2(cx - x, cz - z) + Math.sin(M.U.time.value * 22 + c.id) * 0.35 : a.f, sim.pulled(c) ? Math.sin(M.U.time.value * 17 + c.id) * 0.5 : 0)
       this.animate(a, c)
       a.anim.update(live)
     }
@@ -342,14 +359,35 @@ export class View {
     })
   }
 
+  private inhaleFx(on: boolean, x: number, z: number, dt: number) {
+    this.suck += ((on ? 1 : 0) - this.suck) * Math.min(1, dt * (on ? 9 : 16))
+    this.vortex.visible = this.suck > 0.03
+    ;(this.vortex.material as ShaderMaterial).uniforms.uOn.value = this.suck
+    this.vortex.scale.set(0.6 + 0.4 * this.suck, 0.5 + 0.3 * this.suck, 0.55 + 0.45 * this.suck)
+    if (!on) return
+    // Loose grass and dust rushing in.
+    for (this.streak += dt * 34; this.streak > 1 && this.particles.length < 150; this.streak--) {
+      const a = this.shownFacing + (Math.random() - 0.5) * 1.15, d = 2 + Math.random() * 3.4
+      this.particles.push({ p: new Vector3(x + Math.sin(a) * d, 0.1 + Math.random() * 0.9, z + Math.cos(a) * d), v: new Vector3(), life: 0.7, max: 0.7, size: 0.045 + Math.random() * 0.05, color: new Color(['#ffffff', '#c9f27a', '#8fe05a', '#e8fff6'][Math.floor(Math.random() * 4)]), gravity: 0, sucked: true })
+    }
+  }
+
   private drawParticles(dt: number) {
-    const m = new Matrix4()
+    const m = new Matrix4(), f = this.shownFacing, mouth = new Vector3(this.playerRoot.position.x + Math.sin(f) * 0.6, 0.42, this.playerRoot.position.z + Math.cos(f) * 0.6), to = new Vector3()
     this.particles = this.particles.filter(q => (q.life -= dt) > 0)
     this.particles.forEach((q, i) => {
+      if (q.sucked) {
+        to.copy(mouth).sub(q.p)
+        const d = to.length()
+        if (d < 0.25) q.life = 0
+        // Swirl on the way in, faster as it nears the mouth.
+        to.normalize().multiplyScalar(5 + 9 / (0.6 + d))
+        q.v.set(to.x + to.z * 0.35, to.y, to.z - to.x * 0.35)
+      }
       q.v.y -= q.gravity * dt
       q.p.addScaledVector(q.v, dt)
       if (q.p.y < 0.05) { q.p.y = 0.05; q.v.set(q.v.x * 0.6, 0, q.v.z * 0.6) }
-      const s = q.size * Math.min(1, (q.life / q.max) * 1.6)
+      const s = q.size * Math.max(0, Math.min(1, (q.life / q.max) * 1.6))
       this.partMesh.setMatrixAt(i, m.makeScale(s, s, s).setPosition(q.p))
       this.partMesh.setColorAt(i, q.color)
     })

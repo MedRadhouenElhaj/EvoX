@@ -41,6 +41,8 @@ export class Anim {
     this.go(a, fade)
   }
   stopShot() { if (this.shot) { this.shot = ''; const b = this.base; this.base = ''; this.loop(b || 'idle') } }
+  /** Drops one particular one-shot early, e.g. a bite that turns into an inhale. */
+  cut(name: string) { if (this.shot === name) this.shot = this.base = '' }
   get playing() { return this.shot || this.base }
   update(dt: number) { this.mixer.update(dt) }
 }

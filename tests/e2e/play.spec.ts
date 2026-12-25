@@ -5,7 +5,7 @@ test('moves and attacks together, and never keeps a key held after an interrupti
   const errors = await open(page), a = await player(page)
   await page.keyboard.down('w'); await page.keyboard.down('Space')
   await expect.poll(async () => a.z - (await player(page)).z).toBeGreaterThan(1.5)
-  expect(await page.evaluate(() => window.__evox.sim.player.attackCd)).toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => { const p = window.__evox.sim.player; return p.inhaling && p.moving })).toBe(true)
   // Focus loss with keys still down.
   await page.evaluate(() => window.dispatchEvent(new Event('blur')))
   await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible()
@@ -30,6 +30,17 @@ test('the opening shot ends by itself, and any key skips it', async ({ page }) =
   await expect(caption).toBeHidden({ timeout: 9000 }); await expect(hud).not.toHaveClass(/off/); await expect(page.locator('.evolve-btn')).toBeVisible()
   await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'New game' }).click(); await page.getByRole('button', { name: 'Erase and start over' }).click()
   await expect(caption).toBeVisible(); await page.keyboard.press('w'); await expect(caption).toBeHidden({ timeout: 1000 }); await expect(hud).not.toHaveClass(/off/)
+})
+
+test('holding the attack key inhales prey from a distance', async ({ page }) => {
+  const errors = await open(page)
+  await stage(page, 'beetle', 36)
+  await page.evaluate(() => { const c = window.__evox.sim.creatures[0]; c.z = 12 })
+  await page.keyboard.down('Space')
+  await expect.poll(async () => (await progress(page)).diet.beetle, { timeout: 4000 }).toBe(1)
+  await page.keyboard.up('Space')
+  expect((await progress(page)).biomass).toBe(3)
+  expect(errors).toEqual([])
 })
 
 test('bite, consume, unlock, evolve once on a double tap, use the ability, switch back, reload', async ({ page }) => {

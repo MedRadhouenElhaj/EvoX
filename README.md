@@ -13,7 +13,8 @@ To try it on a phone on the same Wi-Fi, run `npm run dev -- --host` and open the
 | | Keyboard and mouse | Touch |
 | - | - | - |
 | Move | WASD or arrows | Drag on the left side |
-| Attack | Space or click | Attack button |
+| Chomp | Tap Space or click | Tap Attack |
+| Inhale and swallow | Hold Space or click | Hold Attack |
 | Branch ability | E | Charge, Leap or Venom button |
 | Evolve, inside the hollow | Q or the Evolve button | Evolve button |
 | Pause | Escape | Pause button |
