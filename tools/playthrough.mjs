@@ -19,7 +19,7 @@ const results = await Promise.all(runs.map(async ([diet, one, two, mode]) => {
   }, [diet, one, two])
   const cdp = await c.newCDPSession(p), held = new Set(), box = async s => { const r = await p.locator(s).boundingBox(); return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 } }
   const S = { x: 130, y: p.viewportSize().height - 90 }, atk = mode === 'touch' ? await box('.act.attack') : null
-  let abil = null, down = [], ended = 'timeout', form = 'slime', t = {}
+  let abil = null, down = [], ended = 'timeout', form = 'slime', t = {}, stuck = 0
   const key = async (k, on) => { if (on === held.has(k)) return; on ? held.add(k) : held.delete(k); await (on ? p.keyboard.down(k) : p.keyboard.up(k)) }
   const fingers = async i => {
     const next = []
@@ -42,7 +42,8 @@ const results = await Promise.all(runs.map(async ([diet, one, two, mode]) => {
     if (i.won) { ended = 'won'; break }
     if (i.want) {
       await release()
-      const btn = p.locator('.evolve-btn'); if (!(await btn.isVisible())) continue
+      const btn = p.locator('.evolve-btn'); if (!(await btn.isVisible())) { stuck ||= Date.now(); if (Date.now() - stuck > 20000) { ended = 'STUCK: no Evolve button'; break } continue }
+      stuck = 0
       mode === 'touch' ? await btn.tap() : await btn.click()
       const f = p.locator(`[data-form=${i.want}] button`); mode === 'touch' ? await f.tap() : await f.click()
       await p.waitForTimeout(500); form = i.want; abil = await box('.act.ability').catch(() => null)
@@ -63,3 +64,4 @@ const results = await Promise.all(runs.map(async ([diet, one, two, mode]) => {
   return `${diet} (${mode}): ${ended} after ${(t.time / 60).toFixed(1)} min as ${form}; ${after}; errors ${errors.length} ${errors.join(' | ')}`
 }))
 console.log(results.join('\n')); await b.close()
+process.exit(results.every(r => r.includes(': won')) ? 0 : 1)

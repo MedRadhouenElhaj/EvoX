@@ -22,6 +22,16 @@ test('moves and attacks together, and never keeps a key held after an interrupti
   expect(errors).toEqual([])
 })
 
+test('the opening shot ends by itself, and any key skips it', async ({ page }) => {
+  await open(page, { button: '' })
+  const caption = page.locator('.caption'), hud = page.locator('.hud')
+  await page.getByRole('button', { name: 'Play' }).click({ timeout: 30_000 })
+  await expect(caption).toBeVisible(); await expect(hud).toHaveClass(/off/)
+  await expect(caption).toBeHidden({ timeout: 9000 }); await expect(hud).not.toHaveClass(/off/); await expect(page.locator('.evolve-btn')).toBeVisible()
+  await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'New game' }).click(); await page.getByRole('button', { name: 'Erase and start over' }).click()
+  await expect(caption).toBeVisible(); await page.keyboard.press('w'); await expect(caption).toBeHidden({ timeout: 1000 }); await expect(hud).not.toHaveClass(/off/)
+})
+
 test('bite, consume, unlock, evolve once on a double tap, use the ability, switch back, reload', async ({ page }) => {
   const errors = await open(page, { save: seed({ diet: { beetle: 4, frog: 0, spider: 0 }, biomass: 12, health: 60 }), button: 'Continue' })
   await stage(page, 'beetle', 12)

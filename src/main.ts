@@ -20,6 +20,7 @@ let taught: string[] = []
 let view: View
 let playing = false
 let intro = 0
+let introOn = false
 let victoryIn = 0
 let checkpoint = 0
 let moved = 0
@@ -68,9 +69,9 @@ function begin(s: Sim, fresh: boolean) {
   ui.showHud(true)
   resume()
   // Opening glance at the lair, skipped by any input.
-  if (fresh) { intro = 5.2; ui.showHud(false); ui.setCaption('The Bramble Boar rules the north of this woodland.') }
+  if (fresh) { introOn = true; intro = 5.2; ui.showHud(false); ui.setCaption('The Bramble Boar rules the north of this woodland.') }
 }
-function endIntro() { if (intro <= 0) return; intro = 0; view.lookAt = null; ui.setCaption(null); ui.showHud(true) }
+function endIntro() { if (!introOn) return; introOn = false; intro = 0; view.lookAt = null; ui.setCaption(null); ui.showHud(true) }
 controls.onAny = endIntro
 controls.onKey = code => {
   if (code === 'Escape') { if (!playing) return; if (ui.open) { if (!victoryIn) resume() } else openPause() }
