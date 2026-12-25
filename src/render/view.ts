@@ -4,8 +4,8 @@ import {
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import { BALANCE } from '../data/balance'
-import { FORM_IDS, type FormId } from '../data/forms'
+import { ABILITIES, BALANCE } from '../data/balance'
+import { FORMS, FORM_IDS, type FormId } from '../data/forms'
 import { BOAR, ELDER, SPECIES, type SpeciesId } from '../data/species'
 import { MAP, PROPS, waterAt, type Prop } from '../data/world'
 import type { Creature, Sim, SimEvent } from '../sim/sim'
@@ -123,7 +123,7 @@ export class View {
     this.partMesh.setColorAt(0, SKY)
     this.scene.add(this.partMesh)
     const glob = new MeshBasicMaterial({ color: '#c46bff', toneMapped: false }), halo = new MeshBasicMaterial({ color: '#d9ff4a', transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false })
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 9; i++) {
       const b = new Mesh(new SphereGeometry(0.2, 12, 8), glob), h = new Mesh(new SphereGeometry(0.36, 12, 8), halo)
       b.add(h); b.visible = false
       this.shots.push(b); this.scene.add(b)
@@ -161,6 +161,7 @@ export class View {
         if (name === 'jelly') jelly.push(m)
         else m.material = M.creatureMaterial(name)
       }
+      group.scale.setScalar(FORMS[id].scale)
       group.visible = false
       this.playerRoot.add(group)
       this.forms.set(id, { group, anim: new Anim(group, model), jelly })
@@ -222,7 +223,7 @@ export class View {
       case 'evolve': for (const f of this.forms.values()) f.anim.stopShot(); me.anim.once('evolve'); this.burst(p.x, 0.6, p.z, 36, ['#7dffc4', '#ffe27a', '#8fd0ff', '#d59bff'], 4.4, 0.12, 1.1, 3); break
       case 'death': me.anim.once('death'); this.burst(p.x, 0.4, p.z, 18, ['#7dffc4', '#2fae88'], 3); break
       case 'respawn': for (const f of this.forms.values()) f.anim = new Anim(f.group, this.assets.get([...this.forms].find(([, v]) => v === f)![0])); this.prev = { x: p.x, z: p.z, y: 0, f: p.facing }; this.focus.set(p.x, 0, p.z); break
-      case 'ability': { const s = sim.abilityStats as any; me.anim.once(e.id, e.id === 'charge' ? s.distance / s.speed + 0.18 : e.id === 'leap' ? s.duration + 0.15 : 0.45); break }
+      case 'ability': { const s = ABILITIES[e.id][sim.form.tier] as any; me.anim.once(e.id, e.id === 'charge' ? s.distance / s.speed + 0.18 : e.id === 'leap' ? s.duration + 0.15 : 0.45); break }
       case 'land': this.burst(e.x, 0.15, e.z, 16, waterAt(e.x, e.z) === 'land' ? ['#d9c79a', '#a8d86a'] : ['#c8f6ff', '#6fd0ff'], 3.4, 0.11); this.shake(0.06); break
       case 'venom-hit': this.burst(e.x, 0.5, e.z, 10, ['#c46bff', '#d9ff4a'], 2.4); break
       case 'stomp': this.burst(e.x, 0.1, e.z, 30, ['#c9a08a', '#8a5a5a', '#ffd0a0'], 6, 0.14, 0.7, 9); this.shake(0.2); break
@@ -360,7 +361,7 @@ export class View {
 
   private decals(sim: Sim) {
     const p = sim.player, t = p.alive && !p.action ? sim.leapTarget() : null
-    this.leap.visible = !!t && p.abilityCd < 0.31
+    this.leap.visible = !!t && (sim.form.ability === 'leap' ? p.abilityCd : p.ability2Cd) < 0.31
     if (t) {
       this.leap.position.set(t.x, waterAt(t.x, t.z) === 'land' ? 0.07 : -0.05, t.z)
       const m = this.leap.material as MeshBasicMaterial

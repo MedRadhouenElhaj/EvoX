@@ -1,11 +1,12 @@
-import { ABILITIES, BALANCE as B } from '../data/balance'
+import { ABILITIES, BALANCE as B, SIGNATURE, type AbilityId } from '../data/balance'
 import { FORMS, type Diet, type FormId } from '../data/forms'
 import { BOAR, ELDER, ELDERS, ORDINARY, SPECIES, type SpeciesId } from '../data/species'
 import { MAP, dist, inArena, inHollow, rng, waterAt, type Vec, type Water } from '../data/world'
+import { MUTATION, type MutationId } from '../data/mutations'
 import { findPath, isFree, lineClear, moveBody } from './nav'
-import { applyDeath, evolve, newProgress, refreshUnlocks, type EvolveContext, type Progress } from './progression'
+import { applyDeath, evolve, learned, maxHealth, newProgress, refreshUnlocks, toggleMutation, wears, type EvolveContext, type Progress } from './progression'
 
-export interface Input { x: number; z: number; attack: boolean; ability: boolean }
+export interface Input { x: number; z: number; attack: boolean; ability: boolean; /** Hybrids only. */ ability2?: boolean }
 export const NO_INPUT: Input = { x: 0, z: 0, attack: false, ability: false }
 
 export type Life = 'alive' | 'remains' | 'consumed'
@@ -38,13 +39,13 @@ export interface Creature extends Vec {
   hop?: number
 }
 
-export interface Projectile extends Vec { id: number; dx: number; dz: number; left: number; stage: 0 | 1 }
+export interface Projectile extends Vec { id: number; dx: number; dz: number; left: number; stage: 0 | 1 | 2 }
 
 export type SimEvent =
   | { type: 'swing' } | { type: 'gulp'; id: number; x: number; z: number } | { type: 'hit'; id: number; x: number; z: number; amount: number; poison?: boolean }
   | { type: 'hurt'; amount: number; x: number; z: number } | { type: 'kill'; id: number; species: SpeciesId }
   | { type: 'consume'; species: SpeciesId; diet: Diet | null; biomass: number; heal: number; x: number; z: number }
-  | { type: 'unlock'; form: FormId } | { type: 'evolve'; form: FormId } | { type: 'death'; lost: number } | { type: 'respawn' }
+  | { type: 'unlock'; form: FormId } | { type: 'learn'; id: MutationId } | { type: 'evolve'; form: FormId } | { type: 'death'; lost: number } | { type: 'respawn' }
   | { type: 'ability'; id: 'charge' | 'leap' | 'venom' } | { type: 'ability-rejected'; reason: 'landing' } | { type: 'land'; x: number; z: number; radius: number }
   | { type: 'venom-hit'; x: number; z: number } | { type: 'deep-water' } | { type: 'stomp'; x: number; z: number; radius: number }
   | { type: 'boar-wake' } | { type: 'boar-reset' } | { type: 'boar-crash' } | { type: 'victory' } | { type: 'elder-wake'; species: SpeciesId } | { type: 'elder-reset'; species: SpeciesId } | { type: 'elder-crash'; x: number; z: number } | { type: 'elder-eaten'; species: SpeciesId; left: number } | { type: 'brood'; x: number; z: number } | { type: 'enemy-attack'; id: number } | { type: 'save' }
@@ -65,7 +66,7 @@ export class Sim {
   progress: Progress
   player = {
     x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, moving: false, water: 'land' as Water,
-    attackCd: 0, pendingHit: 0, held: 0, inhaling: false, /** Mouth full after a gulp: no biting or inhaling. */ swallow: 0, abilityCd: 0, action: null as Action | null, deadFor: 0, consuming: null as { id: number; t: number } | null,
+    attackCd: 0, pendingHit: 0, held: 0, inhaling: false, /** Mouth full after a gulp: no biting or inhaling. */ swallow: 0, abilityCd: 0, ability2Cd: 0, /** Apex leap: a second jump is ready. */ again: false, action: null as Action | null, deadFor: 0, consuming: null as { id: number; t: number } | null,
   }
   private respawns: { species: SpeciesId; home: number; t: number }[] = []
   private lastCombat = -99
@@ -80,6 +81,13 @@ export class Sim {
     for (const e of ELDERS) if (!progress.elders.includes(SPECIES[e].elder!)) this.spawn(e, 0)
   }
 
+  get maxHealth() { return maxHealth(this.progress) }
+  has(m: MutationId) { return wears(this.progress, m) }
+  toggleMutation(id: MutationId) {
+    const block = toggleMutation(this.progress, id, this.context)
+    if (!block) this.emit({ type: 'save' })
+    return block
+  }
   get form() { return FORMS[this.progress.form] }
   get boar() { return this.creatures.find(c => c.species === 'boar') }
   /** Layers of bramble still blunting damage to the boar. */
@@ -98,7 +106,8 @@ export class Sim {
   evolve(id: FormId) {
     const block = evolve(this.progress, id, this.context)
     if (block) return block
-    this.player.abilityCd = 0
+    this.player.abilityCd = this.player.ability2Cd = 0
+    this.player.again = false
     this.player.action = null
     this.emit({ type: 'evolve', form: id })
     this.emit({ type: 'save' })
@@ -138,6 +147,7 @@ export class Sim {
     const p = this.player
     p.attackCd = Math.max(0, p.attackCd - dt)
     p.abilityCd = Math.max(0, p.abilityCd - dt)
+    p.ability2Cd = Math.max(0, p.ability2Cd - dt)
     if (!p.alive) {
       p.deadFor += dt
       p.moving = p.inhaling = false
@@ -156,7 +166,7 @@ export class Sim {
     p.moving = len > 0.15
     if (p.moving) {
       const k = Math.min(1, len), f = this.form
-      const speed = p.water === 'land' ? B.player.speed : f.canSwim ? f.swimSpeed : B.player.speed * B.player.shallowFactor
+      const speed = p.water === 'land' ? B.player.speed * (this.has('spring') ? MUTATION.speed : 1) : f.canSwim ? f.swimSpeed : B.player.speed * B.player.shallowFactor
       const drag = p.inhaling ? B.inhale.moveFactor : 1
       p.facing = turn(p.facing, Math.atan2(input.x, input.z), 14 * dt)
       const hit = moveBody(p, (input.x / len) * k * speed * drag * dt, (input.z / len) * k * speed * drag * dt, B.player.radius, f.canSwim)
@@ -180,20 +190,24 @@ export class Sim {
         const t = this.nearest(B.attack.reach, B.attack.halfArc)
         if (t) {
           const s = SPECIES[t.species], a = angleTo(p, t), k = t.species === 'boar' || s.elder ? 0 : B.chomp.shove
-          this.damage(t, B.attack.damage)
+          this.damage(t, B.attack.damage * (this.has('razor') ? MUTATION.bite : 1))
           // A killing bite leaves the meal in reach.
           if (k && t.life === 'alive') moveBody(t, Math.sin(a) * k, Math.cos(a) * k, s.radius, s.swims, true)
         }
       }
     }
-    if (input.ability && p.abilityCd === 0) this.useAbility()
+    if (input.ability && p.abilityCd === 0) this.useAbility(0)
+    else if (input.ability2 && p.ability2Cd === 0) this.useAbility(1)
   }
 
-  gulpable(c: Creature) { const d = SPECIES[c.species]; return c.life === 'alive' && c.health <= d.health * d.gulpAt }
+  gulpable(c: Creature) {
+    const d = SPECIES[c.species]
+    return c.life === 'alive' && d.gulpAt > 0 && c.health <= d.health * (d.gulpAt + (this.has('gullet') ? MUTATION.gullet : 0))
+  }
 
   /** Drags in whatever is ahead. Prey that is small or weak enough is swallowed whole at the mouth. */
   private inhale(dt: number) {
-    const p = this.player, I = B.inhale
+    const p = this.player, deep = this.has('breath'), I = { ...B.inhale, range: B.inhale.range * (deep ? MUTATION.breathRange : 1), pull: B.inhale.pull * (deep ? MUTATION.breathPull : 1) }
     for (const c of [...this.creatures]) {
       if (c.life === 'consumed' || c.species === 'boar') continue
       const d = SPECIES[c.species], gap = dist(p, c), a = angleTo(c, p)
@@ -251,14 +265,14 @@ export class Sim {
 
   get abilityStats() {
     const f = this.form
-    return f.ability ? ABILITIES[f.ability][f.stage === 2 ? 1 : 0] : null
+    return f.ability ? ABILITIES[f.ability][f.tier] : null
   }
 
   /** Where a leap would land right now, and whether the spot is allowed. */
   leapTarget(): { x: number; z: number; ok: boolean } | null {
     const f = this.form, p = this.player
-    if (f.ability !== 'leap') return null
-    let d: number = ABILITIES.leap[f.stage === 2 ? 1 : 0].distance
+    if (f.ability !== 'leap' && f.ability2 !== 'leap') return null
+    let d: number = ABILITIES.leap[f.tier].distance
     // Shorten the arc to land beside an enemy ahead, instead of sailing over it.
     const t = this.nearest(d, 0.5)
     if (t) d = Math.min(d, Math.max(1.2, dist(p, t) - SPECIES[t.species].radius - B.player.radius))
@@ -266,30 +280,42 @@ export class Sim {
     return { x, z, ok: isFree(x, z, B.player.radius, f.canSwim) }
   }
 
-  private useAbility() {
-    const p = this.player, f = this.form, s = f.stage === 2 ? 1 : 0, dx = Math.sin(p.facing), dz = Math.cos(p.facing)
-    if (!f.ability) return
-    if (f.ability === 'charge') p.action = { kind: 'charge', dx, dz, left: ABILITIES.charge[s].distance, hit: new Set() }
-    else if (f.ability === 'leap') {
+  /** Full recharge time of an ability slot, after mutations. */
+  cooldown(slot: 0 | 1) { const f = this.form, a = slot ? f.ability2 : f.ability; return a ? ABILITIES[a][f.tier].cooldown * (this.has('quicken') ? MUTATION.cooldown : 1) : 0 }
+
+  private useAbility(slot: 0 | 1) {
+    const p = this.player, f = this.form, s = f.tier, dx = Math.sin(p.facing), dz = Math.cos(p.facing), id: AbilityId | null = slot ? f.ability2 : f.ability
+    if (!id) return
+    let wait = this.cooldown(slot)
+    if (id === 'charge') p.action = { kind: 'charge', dx, dz, left: ABILITIES.charge[s].distance, hit: new Set() }
+    else if (id === 'leap') {
       const to = this.leapTarget()!
       if (!to.ok) {
         // Short pause so a held button does not repeat the warning; the ability itself stays ready.
-        p.abilityCd = 0.3
+        wait = 0.3
+        if (slot) p.ability2Cd = wait; else p.abilityCd = wait
         this.emit({ type: 'ability-rejected', reason: 'landing' })
         return
       }
       p.action = { kind: 'leap', from: { x: p.x, z: p.z }, to: { x: to.x, z: to.z }, t: 0 }
+      if (s === 2) { p.again = !p.again; if (p.again) wait = ABILITIES.leap[2].duration + SIGNATURE.secondLeap }
     } else {
       const a = ABILITIES.venom[s], t = this.nearest(a.range, a.halfCone), ang = t ? angleTo(p, t) : p.facing
       p.facing = ang
-      this.projectiles.push({ id: this.nextId++, x: p.x + Math.sin(ang) * 0.6, z: p.z + Math.cos(ang) * 0.6, dx: Math.sin(ang), dz: Math.cos(ang), left: a.range, stage: s })
+      for (const o of s === 2 ? [-SIGNATURE.fan, 0, SIGNATURE.fan] : [0]) this.projectiles.push({ id: this.nextId++, x: p.x + Math.sin(ang) * 0.6, z: p.z + Math.cos(ang) * 0.6, dx: Math.sin(ang + o), dz: Math.cos(ang + o), left: a.range, stage: s })
     }
-    p.abilityCd = ABILITIES[f.ability][s].cooldown
-    this.emit({ type: 'ability', id: f.ability })
+    if (slot) p.ability2Cd = wait; else p.abilityCd = wait
+    this.emit({ type: 'ability', id })
+  }
+
+  /** Damage from a charge or leap; some hybrids poison with it. */
+  private strike(c: Creature, amount: number) {
+    if (this.form.infused && c.life === 'alive') { const v = ABILITIES.venom[this.form.tier]; c.venom = { left: v.duration, dps: v.dps, slow: v.slow } }
+    this.damage(c, amount)
   }
 
   private stepAction(dt: number) {
-    const p = this.player, a = p.action!, s = this.form.stage === 2 ? 1 : 0
+    const p = this.player, a = p.action!, f = this.form, s = f.tier
     p.moving = false
     if (a.kind === 'charge') {
       const st = ABILITIES.charge[s], d = Math.min(a.left, st.speed * dt)
@@ -299,10 +325,16 @@ export class Sim {
       for (const c of this.creatures) {
         if (c.life !== 'alive' || a.hit.has(c.id) || dist(p, c) > st.width + SPECIES[c.species].radius) continue
         a.hit.add(c.id)
-        this.damage(c, st.damage)
+        this.strike(c, st.damage)
         if (c.species === 'boar' || SPECIES[c.species].elder) stop = true
       }
-      if (stop) p.action = null
+      if (!stop) return
+      p.action = null
+      if (s === 2) {
+        const w = SIGNATURE.shockwave
+        this.emit({ type: 'land', x: p.x, z: p.z, radius: w.radius })
+        for (const c of this.creatures) if (c.life === 'alive' && dist(p, c) < w.radius + SPECIES[c.species].radius) this.damage(c, w.damage)
+      }
       return
     }
     const st = ABILITIES.leap[s]
@@ -313,8 +345,9 @@ export class Sim {
     if (a.t < 1) return
     p.y = 0
     p.action = null
-    this.emit({ type: 'land', x: p.x, z: p.z, radius: st.splash })
-    for (const c of this.creatures) if (c.life === 'alive' && dist(p, c) < st.splash + SPECIES[c.species].radius) this.damage(c, st.damage)
+    const splash = st.splash * (f.hybrid?.includes('armored') ? SIGNATURE.quake : 1)
+    this.emit({ type: 'land', x: p.x, z: p.z, radius: splash })
+    for (const c of this.creatures) if (c.life === 'alive' && dist(p, c) < splash + SPECIES[c.species].radius) this.strike(c, st.damage)
   }
 
   hurtPlayer(raw: number, from: Vec) {
@@ -338,7 +371,7 @@ export class Sim {
   }
 
   private respawnPlayer() {
-    Object.assign(this.player, { x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, deadFor: 0, attackCd: 0, abilityCd: 0, water: 'land' })
+    Object.assign(this.player, { x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, deadFor: 0, attackCd: 0, abilityCd: 0, ability2Cd: 0, again: false, water: 'land' })
     this.lastCombat = -99
     this.projectiles = []
     for (const c of this.creatures) if (c.life === 'alive' && this.hunting(c)) this.setMood(c, 'return')
@@ -407,16 +440,18 @@ export class Sim {
   /** The only place rewards are granted. A creature pays out once, on the change from remains to consumed. */
   consume(c: Creature) {
     if (c.life !== 'remains' || c.species === 'boar' || !this.player.alive) return false
-    const d = SPECIES[c.species], g = this.progress
+    const d = SPECIES[c.species], g = this.progress, knew = learned(g)
     c.life = 'consumed'
     this.player.consuming = null
     const before = g.health
-    g.health = Math.min(this.form.maxHealth, g.health + d.heal)
+    g.health = Math.min(this.maxHealth, g.health + d.heal)
     g.biomass += d.biomass
     if (d.diet) g.diet[d.diet]++
+    if (c.species === 'mantis') g.mantis++
     if (d.elder && !g.elders.includes(d.elder)) { g.elders.push(d.elder); this.emit({ type: 'elder-eaten', species: c.species, left: this.brambles }) }
     this.emit({ type: 'consume', species: c.species, diet: d.diet, biomass: d.biomass, heal: g.health - before, x: c.x, z: c.z })
     for (const form of refreshUnlocks(g)) this.emit({ type: 'unlock', form })
+    for (const id of learned(g)) if (!knew.includes(id)) this.emit({ type: 'learn', id })
     this.emit({ type: 'save' })
     return true
   }

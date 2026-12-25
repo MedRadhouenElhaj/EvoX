@@ -52,7 +52,7 @@ export const SPECIES: Record<SpeciesId, SpeciesDef> = {
     homes: [{ x: 10, z: -4, r: 6 }, { x: k.x - 1, z: k.z + 6, r: 2.5 }],
   },
   boar: {
-    id: 'boar', name: 'Bramble Boar', diet: null, biomass: 0, heal: 0, health: 700, radius: 1.3, speed: 2.4, fleeSpeed: 2.4, sense: 12.5, leash: 15, attack: null, swims: false, gulpAt: 0, hostile: true,
+    id: 'boar', name: 'Bramble Boar', diet: null, biomass: 0, heal: 0, health: 900, radius: 1.3, speed: 2.4, fleeSpeed: 2.4, sense: 12.5, leash: 15, attack: null, swims: false, gulpAt: 0, hostile: true,
     homes: [{ x: a.x, z: a.z - 2, r: 0 }],
   },
   cinderback: {

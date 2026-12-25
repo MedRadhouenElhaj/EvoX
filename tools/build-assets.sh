@@ -7,7 +7,8 @@ groups="${*:-player wildlife environment}"
 pids=()
 for g in $groups; do
   case $g in
-    player) run player slime armored1 armored2 & pids+=($!); run player amphibious1 amphibious2 & pids+=($!); run player venomous1 venomous2 & pids+=($!);;
+    player) run player slime armored1 armored2 & pids+=($!); run player amphibious1 amphibious2 & pids+=($!); run player venomous1 venomous2 & pids+=($!)
+      run player armored3 amphibious3 venomous3 & pids+=($!); run player tideshell mirefang thornshell & pids+=($!);;
     wildlife) run wildlife beetle frog spider & pids+=($!); run wildlife mantis boar & pids+=($!);;
     environment) run environment & pids+=($!);;
   esac

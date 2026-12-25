@@ -1,4 +1,4 @@
-"""Slime core, shared rig, six feature sets, seven assembled forms.
+"""Slime core, shared rig, feature sets, thirteen assembled forms.
 
 Usage: blender -b --factory-startup --python player.py -- [form ...]
 """
@@ -19,7 +19,11 @@ BONES = {
     'maw': ('body', (0, -.4, .3)),
     'back_root': ('body', (0, .4, .5)),
 }
-FORMS = ['slime', 'armored1', 'armored2', 'amphibious1', 'amphibious2', 'venomous1', 'venomous2']
+FORMS = ['slime', 'armored1', 'armored2', 'amphibious1', 'amphibious2', 'venomous1', 'venomous2',
+         'armored3', 'amphibious3', 'venomous3', 'tideshell', 'mirefang', 'thornshell']
+# Which feature sets each form carries; also decides its ability clips.
+PARTS = {'tideshell': ('armored', 'amphibious'), 'mirefang': ('amphibious', 'venomous'), 'thornshell': ('armored', 'venomous')}
+parts = lambda form: PARTS.get(form) or (() if form == 'slime' else (form[:-1],))
 
 
 def skin(p):
@@ -89,6 +93,9 @@ def patch(me, az0, az1, el0, el1, off, thick, col, rim, bone, nu=8, nv=5, bulge=
 
 def core(me, form):
     lo, hi = {
+        'armored3': ('#8a3a12', '#ffc86a'), 'amphibious3': ('#0b3fa8', '#58e0ff'), 'venomous3': ('#4a1a86', '#c8f24a'),
+        'tideshell': ('#0b7f8f', '#8ff7d0'), 'mirefang': ('#3a3fae', '#86e8e0'), 'thornshell': ('#5a2a86', '#d9b2ff'),
+    }.get(form) or {
         's': ('#0c8f78', '#7dffc4'), 'a': ('#17896b', '#9af7a8'),
         'm': ('#0a7fa3', '#6df5ee'), 'v': ('#1f8a6b', '#a8f27a'),
     }['s' if form == 'slime' else 'm' if form.startswith('am') else form[0]]
@@ -114,8 +121,8 @@ def core(me, form):
     me.tube(pts, [.008] + [.018] * 7 + [.008], '#0b1a22', bone='smile', seg=6, mat='gloss')
 
 
-def armored(me, stage):
-    warm, dark, rim = '#e07a2f', '#a8481c', '#ffd08a'
+def armored(me, stage, pal=('#e07a2f', '#a8481c', '#ffd08a')):
+    warm, dark, rim = pal
     g = grad(dark, warm, .2, 1.0)
     if stage == 1:
         patch(me, 100, 260, 8, 40, .02, .06, g, rim, 'shell_root', 12, 4)
@@ -140,6 +147,18 @@ def armored(me, stage):
     patch(me, -34, 34, 44, 72, .03, .09, g, rim, 'shell_root', 7, 4, .05)
     p, n = at(0, 54, .08)
     me.tube([p, p + Vector((0, -.17, .07)), p + Vector((0, -.32, .2)), p + Vector((0, -.38, .36))], [.13, .095, .055, 0], grad(warm, '#fff0c9', .85, 1.2), 'shell_root', seg=9)
+    if stage < 3:
+        return
+    # Apex: twin tusk horns, a tall ridge and great shoulder blades.
+    for s in (1, -1):
+        p, n = at(40 * s, 50, .06)
+        me.tube([p, p + Vector((.13 * s, -.06, .1)), p + Vector((.2 * s, -.2, .28)), p + Vector((.13 * s, -.34, .46))], [.11, .09, .055, 0], grad(warm, '#fff0c9', .8, 1.25), 'shell_root', seg=9)
+        for az, h in ((104, .42), (132, .36)):
+            p, n = at(az * s, 30, .1)
+            me.tube([p, p + n * h * .55 + Vector((0, .02, .08)), p + n * h + Vector((0, .06, .26))], [.12, .075, 0], grad(dark, rim, .4, 1.0), 'shell_root', seg=7)
+    for i, (el, h) in enumerate(((84, .3), (62, .4), (40, .36), (18, .28))):
+        p, n = at(180, el, .14)
+        me.tube([p, p + n * h * .5 + Vector((0, .02, .05)), p + n * h + Vector((0, .08, .1))], [.12, .07, 0], grad(warm, '#fff0c9', .6, 1.3), 'shell_root', seg=7)
 
 
 def web_fan(me, bone, s, base, size, spread, col, spine, rays=4, tilt=0):
@@ -195,12 +214,14 @@ def crest(me, h, n, col, spine):
         me.tube([(0, y, z), (0, y + hh * .37, z + hh * 1.07)], [.028, .006], spine, 'crest_root', seg=5)
 
 
-def amphibious(me, stage):
-    mem, spine = '#2f8cff', '#ffe27a'
-    g = grad('#1857d6', '#54c8ff', .2, .9)
-    big = stage == 2
+def amphibious(me, stage, pal=('#1857d6', '#54c8ff', '#2f8cff', '#ffe27a')):
+    lo, hi, mem, spine = pal
+    g = grad(lo, hi, .2, .9)
+    big, top = stage >= 2, stage == 3
     for s, b in ((1, 'fin_L'), (-1, 'fin_R')):
-        web_fan(me, b, s, (.52 * s, .06, .4), .68 if big else .42, (-22, 72) if big else (-8, 58), g, spine, 5 if big else 4)
+        web_fan(me, b, s, (.52 * s, .06, .4), .9 if top else .68 if big else .42, (-22, 72) if big else (-8, 58), g, spine, 5 if big else 4)
+        if top:
+            web_fan(me, b, s, (.46 * s, .3, .3), .6, (-34, 30), g, spine, 4)
         # Webbed foot, splayed on the ground.
         f = Matrix.Translation(Vector((.34 * s, -.44, .035))) @ Euler((math.radians(-90), 0, math.radians(20 * s))).to_matrix().to_4x4()
         k = .36 if big else .28
@@ -211,20 +232,28 @@ def amphibious(me, stage):
             if i < 2:
                 a += math.radians(17)
                 out.append((math.cos(a) * k * .7, math.sin(a) * k * .75))
-        me.fan([(x, -z) for x, z in out], .035, '#2f8cff', 'body', m=f)
+        me.fan([(x, -z) for x, z in out], .035, mem, 'body', m=f)
         if big:
             f2 = Matrix.Translation(Vector((.45 * s, .36, .035))) @ Euler((math.radians(-90), 0, math.radians(70 * s))).to_matrix().to_4x4()
-            me.fan([(x * .8, -z * .8) for x, z in out], .035, '#2f8cff', 'body', m=f2)
-    crest(me, .46 if big else .17, 6 if big else 4, grad('#1857d6', '#6fe0ff', .85, 1.35 if big else 1.1), spine)
+            me.fan([(x * .8, -z * .8) for x, z in out], .035, mem, 'body', m=f2)
+    crest(me, .66 if top else .46 if big else .17, 7 if top else 6 if big else 4, grad(lo, hi, .85, 1.35 if big else 1.1), spine)
     # Tail fin.
-    k = .5 if big else .3
+    if top:
+        # Trailing whiskers and a lure, so the front reads as something from the deep.
+        for s in (1, -1):
+            p, n = at(50 * s, 12, 0)
+            me.tube([p, p + n * .2 + Vector((0, -.08, .06)), p + n * .42 + Vector((0, -.02, .16))], [.035, .022, .006], spine, 'body', seg=6)
+        p, n = at(0, 62, 0)
+        me.tube([p, p + Vector((0, -.12, .26)), p + Vector((0, -.36, .3)), p + Vector((0, -.46, .16))], [.04, .028, .02, .016], hi, 'crest_root', seg=6)
+        me.ball('#fff6a8', p + Vector((0, -.47, .12)), .075, bone='crest_root', seg=12, ring=8, mat='gloss')
+    k = .66 if top else .5 if big else .3
     m = Matrix.Translation(Vector((0, .54, .3))) @ Euler((0, 0, math.radians(90))).to_matrix().to_4x4()
     me.fan([(0, 0), (k * .9, k * .75), (k * .62, k * .1), (k * .95, -k * .35)], .03, g, 'back_root', m=m)
 
 
-def venomous(me, stage):
-    purple, deep, lime = '#a24be0', '#5b1c96', '#d9ff4a'
-    big = stage == 2
+def venomous(me, stage, pal=('#a24be0', '#5b1c96', '#d9ff4a'), back=True):
+    purple, deep, lime = pal
+    big = stage >= 2
     # Raised zig-zag markings: visible as shape, not only as colour.
     for s in (1, -1):
         for az, el0, el1 in ((58, 34, 2), (88, 48, 4), (120, 44, 2)) if big else ((66, 34, 6), (100, 40, 6)):
@@ -238,6 +267,8 @@ def venomous(me, stage):
         p, n = at(26 * s, 46, .0)
         k = 1.5 if big else 1
         me.tube([p, p + n * .1 * k + Vector((.03 * s, .03, .03)), p + n * .17 * k + Vector((.07 * s, .09, .07)) * k], [.05 * k, .032 * k, 0], grad(deep, purple, .75, 1.05), 'crest_root', seg=6)
+    if not back:
+        return
     if not big:
         for i in range(3):
             p, n = at(180, 66 - i * 24, -.01)
@@ -249,6 +280,16 @@ def venomous(me, stage):
     for az, el in ((160, 10), (200, 10), (118, 24), (242, 24)):
         p, n = at(az, el, -.01)
         me.tube([p, p + n * .14, p + n * .27 + Vector((0, .04, .06))], [.06, .038, 0], grad(deep, purple, .3, .8), 'back_root', seg=6)
+    if stage < 3:
+        return
+    # Apex: arched spider legs and a crown of horns.
+    for s in (1, -1):
+        for az, reach, lift in ((72, .56, .52), (104, .66, .6), (138, .6, .52)):
+            p, n = at(az * s, 34, -.02)
+            out = Vector((n.x, n.y, 0)).normalized()
+            me.tube([p, p + out * reach * .5 + Vector((0, 0, lift)), p + out * reach + Vector((0, 0, lift * .55)), p + out * reach * 1.25 + Vector((0, 0, -p.z + .02))], [.06, .05, .036, 0], grad(purple, deep, .1, .9), 'back_root', seg=6)
+        p, n = at(14 * s, 64, 0)
+        me.tube([p, p + Vector((.02 * s, -.03, .16)), p + Vector((.07 * s, .06, .34))], [.055, .036, 0], grad(purple, lime, .95, 1.25), 'crest_root', seg=7)
 
 
 def clips(rig, form):
@@ -297,13 +338,13 @@ def clips(rig, form):
     clip(rig, 'death', {
         'body': {0: {}, 6: {'s': (.9, .9, 1.14)}, 16: {'s': (1.4, 1.4, .34)}, 24: {'s': (1.55, 1.55, .2)}, 40: {'s': (1.6, 1.6, .16)}},
         'eyes': {0: {}, 10: {'s': (1.2, 1, .2)}, 40: {'s': (1.2, 1, .2)}}})
-    if form.startswith('armored'):
+    if 'armored' in parts(form):
         clip(rig, 'charge', {'body': {0: {}, 3: {'s': (1.15, .8, .95), 'l': (0, .12, 0)}, 6: {'s': (.86, 1.3, .86), 'l': (0, -.1, .02), 'r': (18, 0, 0)}, 12: {'s': (.88, 1.26, .88), 'l': (0, -.1, .06), 'r': (15, 0, 0)}, 18: {}},
                              'eyes': {0: {}, 4: {'s': (1.1, 1, .45)}, 14: {'s': (1.1, 1, .45)}, 18: {}}})
-    if form.startswith('amphibious'):
+    if 'amphibious' in parts(form):
         clip(rig, 'leap', {'body': {0: {'s': (1.15, 1.15, .7)}, 4: {'s': (.82, .9, 1.3), 'r': (-16, 0, 0)}, 10: {'s': (1, 1.05, 1)}, 15: {'s': (.9, 1, 1.12), 'r': (14, 0, 0)}, 17: {'s': (1.28, 1.28, .62)}, 22: {}},
                            **fins({0: 30, 5: -45, 10: 10, 15: -30, 22: 0}), 'crest_root': {0: {}, 6: {'r': (-20, 0, 0)}, 22: {}}})
-    if form.startswith('venomous'):
+    if 'venomous' in parts(form):
         clip(rig, 'venom', {'body': {0: {}, 5: {'s': (1.12, .9, 1.06), 'l': (0, .08, 0), 'r': (-18, 0, 0)}, 8: {'s': (.9, 1.22, .92), 'l': (0, -.16, 0), 'r': (14, 0, 0)}, 14: {}},
                             'jaw_root': {0: {}, 5: {'r': (-24, 0, 0)}, 8: {'s': (1.5, 1.1, 2)}, 14: {}},
                             'back_root': {0: {}, 5: {'s': 1.22}, 8: {'s': .86}, 14: {}}})
@@ -314,13 +355,22 @@ def build(form):
     rig = make_rig('player_rig', BONES)
     me = Mesh()
     core(me, form)
-    if form != 'slime':
+    if form == 'tideshell':
+        armored(me, 1, ('#1fa6b8', '#0d5f7c', '#ffe9a8'))
+        amphibious(me, 2, ('#0f7fb0', '#7af0e0', '#23b6c8', '#ffe27a'))
+    elif form == 'mirefang':
+        amphibious(me, 2, ('#5a2ab0', '#7fe8d8', '#7a4be0', '#d9ff4a'))
+        venomous(me, 1)
+    elif form == 'thornshell':
+        armored(me, 2, ('#8a3fd0', '#46187a', '#d9ff4a'))
+        venomous(me, 2, back=False)
+    elif form != 'slime':
         {'armored': armored, 'amphibious': amphibious, 'venomous': venomous}[form[:-1]](me, int(form[-1]))
     me.object('player_' + form, rig)
     clips(rig, form)
     save('player_' + form)
     export(form)
-    preview(os.path.join(PREVIEWS, form + '.webp'), 320, (0, 0, .55), 3.6)
+    preview(os.path.join(PREVIEWS, form + '.webp'), 320, (0, 0, .62 if form[-1] == '3' else .55), 5 if form[-1] == '3' else 4.2 if form in PARTS else 3.6)
     shots = os.environ.get('EVOX_SHOTS')
     if shots:
         preview(os.path.join(shots, form + '_game.png'), 160, (0, 0, .4), 14, 0, 52, bg=1, fov=10)

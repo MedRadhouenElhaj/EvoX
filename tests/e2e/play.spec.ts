@@ -57,6 +57,18 @@ test('a weakened elder is swallowed with the attack key, and that is saved', asy
   expect(errors).toEqual([])
 })
 
+test('a hybrid uses both abilities, and a worn mutation survives a reload', async ({ page }) => {
+  const errors = await open(page, { save: seed({ form: 'thornshell', unlocked: ['slime', 'armored1', 'venomous1', 'thornshell'], purchased: ['slime', 'armored1', 'venomous1', 'thornshell'], diet: { beetle: 12, frog: 3, spider: 12 }, biomass: 5 }), button: 'Continue' })
+  await page.keyboard.press('q'); await page.getByRole('tab', { name: /Mutations 0\/2/ }).click()
+  await expect(page.locator('[data-mutation=spring] button')).toHaveText(/Eat 7 more frogs/)
+  await page.locator('[data-mutation=thick] button').click(); await expect(page.locator('[data-mutation=thick] button')).toHaveText(/take off/)
+  await page.getByRole('button', { name: 'Close' }).click(); await expect(page.locator('.stats .bar b')).toHaveText(/125 \/ 125/)
+  await page.keyboard.press('e'); await expect.poll(() => page.evaluate(() => window.__evox.sim.player.abilityCd)).toBeGreaterThan(0)
+  await page.waitForTimeout(500); await page.keyboard.press('r'); await expect.poll(() => page.evaluate(() => window.__evox.sim.player.ability2Cd)).toBeGreaterThan(0)
+  await page.reload(); await start(page, 'Continue'); expect((await progress(page)).mutations).toEqual(['thick'])
+  expect(errors).toEqual([])
+})
+
 test('bite, consume, unlock, evolve once on a double tap, use the ability, switch back, reload', async ({ page }) => {
   const errors = await open(page, { save: seed({ diet: { beetle: 7, frog: 0, spider: 0 }, biomass: 17, health: 60 }), button: 'Continue' })
   await stage(page, 'beetle', 12)

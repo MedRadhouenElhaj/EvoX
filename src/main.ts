@@ -54,7 +54,7 @@ function openPause() {
 function openEvolution() {
   if (!playing || ui.open || !sim.canEvolve) return
   controls.clear(); controls.enabled = false
-  const show = () => ui.evolution(sim, id => { if (sim.evolve(id) === null) { pump(); teach('evolve'); resume() } else show() }, resume)
+  const show = () => ui.evolution(sim, id => { if (sim.evolve(id) === null) { pump(); teach('evolve'); resume() } else show() }, id => { sim.toggleMutation(id); pump(); show() }, resume)
   show()
 }
 function confirmFresh() {
@@ -171,6 +171,7 @@ async function boot() {
   controls.bindStick(ui.stick, ui.base, ui.knob)
   controls.bindButton(ui.attack, 'attack')
   controls.bindButton(ui.ability, 'ability')
+  controls.bindButton(ui.ability2, 'ability2')
 
   const r = store.load()
   if (r.kind === 'ok') { settings = r.data.settings; taught = r.data.taught; sim = new Sim(r.data.progress, Date.now()) }

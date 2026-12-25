@@ -13,6 +13,7 @@ To try it on a phone on the same Wi-Fi, run `npm run dev -- --host` and open the
 | | Keyboard and mouse | Touch |
 | - | - | - |
 | Move | WASD or arrows | Drag on the left side |
+| Second ability (hybrids) | R | Second ability button |
 | Chomp | Tap Space or click | Tap Attack |
 | Inhale and swallow | Hold Space or click | Hold Attack |
 | Branch ability | E | Charge, Leap or Venom button |
@@ -46,6 +47,8 @@ Export preset: GLB, Y up, one clip per action, vertex colours, no textures. 1 un
 
 ## Run structure
 
-Eat 8 of one prey for Stage I and 25 for Stage II, then hunt the three Elders in their dens: Cinderback (beetle), Old Croaker (frog) and Broodmother (spider). Weaken one, then hold Attack to swallow it. Each Elder removes a layer of the Bramble Boar's damage-blunting brambles. The boar can be attempted at any time.
+Each branch has three steps: Stage I (8 of its prey), Stage II (25) and an Apex form (swallow that branch's Elder). Three hybrids fuse two branches and carry both abilities (12 of each prey, plus both Stage I forms). Eating also teaches six mutations; one to three can be worn, and they are swapped for free at the root hollow.
 
-Tuning lives in `src/data/species.ts` (`ELDER`, `BOAR`, creature health) and `src/data/forms.ts` (evolution requirements).
+The Elders are Cinderback (beetle), Old Croaker (frog) and Broodmother (spider). Weaken one, then hold Attack to swallow it. Each removes a layer of the Bramble Boar's damage-blunting brambles. The boar can be attempted at any time.
+
+Tuning lives in `src/data`: `forms.ts` (the tree), `mutations.ts`, `balance.ts` (abilities) and `species.ts` (creatures, Elders, boar).

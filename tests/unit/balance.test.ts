@@ -54,7 +54,7 @@ describe('bramble boar', () => {
     let wins = 0
     for (let seed = 1; seed <= 6; seed++) {
       const s = arena(form, seed); let t = 0, won = 0
-      for (; t < 480 && s.player.alive && !s.progress.victory; t += STEP) { s.step(STEP, boarBot(s, true)); won += s.drain().filter(e => e.type === 'victory').length }
+      for (; t < 720 && s.player.alive && !s.progress.victory; t += STEP) { s.step(STEP, boarBot(s, true)); won += s.drain().filter(e => e.type === 'victory').length }
       if (s.progress.victory) { wins++; expect(won).toBe(1) }
       out.push(`${s.progress.victory ? 'win' : 'loss'} ${t.toFixed(0)}s hp ${s.progress.health.toFixed(0)}`)
     }

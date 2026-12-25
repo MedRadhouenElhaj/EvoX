@@ -36,7 +36,7 @@ describe('progression', () => {
   it('keeps unlocked and purchased separate and requires Stage I to be bought first', () => {
     const p = newProgress(); p.diet.beetle = 25; p.biomass = 100; refreshUnlocks(p)
     expect(p.purchased).toEqual(['slime'])
-    expect(evolveBlock(p, 'armored2', SAFE)).toBe('needs-stage-1')
+    expect(evolveBlock(p, 'armored2', SAFE)).toBe('needs-form')
     expect(evolve(p, 'armored1', SAFE)).toBeNull(); expect(p.biomass).toBe(80)
     expect(evolve(p, 'armored2', SAFE)).toBeNull(); expect(p.biomass).toBe(20)
   })

@@ -24,8 +24,8 @@ test('stick and attack work together, and cancelled touches release everything',
 for (const [name, size] of [['landscape', { width: 750, height: 342 }], ['portrait', { width: 390, height: 664 }], ['small landscape', { width: 568, height: 320 }]] as const)
   test(`controls are at least 48 px, on screen and clear of each other in ${name}`, async ({ page }) => {
     await page.setViewportSize(size)
-    await open(page, { save: seed({ form: 'amphibious1', unlocked: ['slime', 'amphibious1'], purchased: ['slime', 'amphibious1'], diet: { beetle: 0, frog: 5, spider: 0 }, biomass: 20 }, []), button: 'Continue' })
-    const sel = ['.act.attack', '.act.ability', '.evolve-btn', '.round'], box = []
+    await open(page, { save: seed({ form: 'tideshell', unlocked: ['slime', 'armored1', 'amphibious1', 'tideshell'], purchased: ['slime', 'armored1', 'amphibious1', 'tideshell'], diet: { beetle: 12, frog: 12, spider: 0 }, biomass: 20 }, []), button: 'Continue' })
+    const sel = ['.act.attack', '.act.ability', '.act.second', '.evolve-btn', '.round'], box = []
     await expect(page.locator('.evolve-btn')).toBeVisible()
     for (const s of sel) { const b = (await page.locator(s).boundingBox())!; expect(Math.min(b.width, b.height), s).toBeGreaterThanOrEqual(48); expect(b.x).toBeGreaterThanOrEqual(0); expect(b.x + b.width).toBeLessThanOrEqual(size.width); expect(b.y + b.height).toBeLessThanOrEqual(size.height); box.push(b) }
     for (const s of ['.stats', '.map', '.base', '.hint']) box.push((await page.locator(s).boundingBox())!)

@@ -1,9 +1,10 @@
 import './ui.css'
-import { ABILITIES, BALANCE as B } from '../data/balance'
-import { FORMS, FORM_IDS, type Branch, type Diet, type FormId } from '../data/forms'
+import { BALANCE as B } from '../data/balance'
+import { FORMS, FORM_IDS, HYBRIDS, type Branch, type Diet, type FormId } from '../data/forms'
 import { ELDERS, SPECIES, type SpeciesId } from '../data/species'
 import { MAP, dist, type Vec } from '../data/world'
-import { evolveBlock, price } from '../sim/progression'
+import { MUTATIONS, MUTATION_IDS } from '../data/mutations'
+import { evolveBlock, learned, missing, mutationCount, price, slots, wears } from '../sim/progression'
 import type { Sim, SimEvent } from '../sim/sim'
 import type { View } from '../render/view'
 import type { Settings } from '../save/save'
@@ -15,7 +16,8 @@ const BRANCH: Record<Branch, { name: string; diet: Diet; icon: IconId }> = {
 const PLURAL: Record<Diet, string> = { beetle: 'beetles', frog: 'frogs', spider: 'spiders' }
 const ABILITY_NAME = { charge: 'Charge', leap: 'Leap', venom: 'Venom' }
 const color = (b: Branch | null) => `var(--${b ?? 'jelly'})`
-const stageName = (id: FormId) => { const f = FORMS[id]; return f.branch ? `${BRANCH[f.branch].name} ${f.stage === 2 ? 'II' : 'I'}` : 'Base form' }
+const stageName = (id: FormId) => { const f = FORMS[id]; return f.hybrid ? f.name : f.branch ? `${BRANCH[f.branch].name} ${['', 'I', 'II', 'Apex'][f.stage]}` : 'Base form' }
+const ELDER_NAME = Object.fromEntries(ELDERS.map(e => [SPECIES[e].elder!, SPECIES[e].name])) as Record<Diet, string>
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = '', parent?: HTMLElement) {
   const e = document.createElement(tag)
@@ -28,7 +30,7 @@ interface Float { el: HTMLElement; x: number; y: number; z: number; t: number }
 interface Choice { label: string; kind?: 'main' | 'bad'; act: () => void }
 
 export class UI {
-  hud: HTMLElement; attack: HTMLButtonElement; ability: HTMLButtonElement
+  hud: HTMLElement; attack: HTMLButtonElement; ability: HTMLButtonElement; ability2: HTMLButtonElement
   stick: HTMLElement; base: HTMLElement; knob: HTMLElement
   onPause = () => {}
   onEvolve = () => {}
@@ -77,10 +79,11 @@ export class UI {
     this.base = el('div', 'base', '<i></i>', this.stick)
     this.knob = this.base.firstChild as HTMLElement
     const act = el('div', 'action', '', h)
+    this.ability2 = el('button', 'act second', '', act)
     this.ability = el('button', 'act ability', '', act)
     this.attack = el('button', 'act attack', `${ICONS.bite}<em>Attack</em><kbd>Space</kbd>`, act)
     this.attack.setAttribute('aria-label', 'Attack')
-    this.attack.tabIndex = this.ability.tabIndex = -1
+    this.attack.tabIndex = this.ability.tabIndex = this.ability2.tabIndex = -1
     this.evolveBtn = el('button', 'evolve-btn', '', h)
     this.evolveBtn.hidden = true
     this.evolveBtn.onclick = () => this.onEvolve()
@@ -102,22 +105,27 @@ export class UI {
   private set(key: string, v: unknown, f: () => void) { if (this.last[key] !== v) { this.last[key] = v; f() } }
 
   update(sim: Sim, view: View, dt: number, saveOk: boolean, taught: string[]) {
-    const g = sim.progress, f = sim.form, p = sim.player
-    this.set('hp', Math.ceil(g.health) + f.id, () => {
-      const k = `scaleX(${g.health / f.maxHealth})`
+    const g = sim.progress, f = sim.form, p = sim.player, max = sim.maxHealth
+    this.set('hp', `${Math.ceil(g.health)}/${max}`, () => {
+      const k = `scaleX(${g.health / max})`
       this.hp.style.transform = this.hpLag.style.transform = k
-      this.hpText.innerHTML = `${ICONS.heart}${Math.ceil(g.health)} / ${f.maxHealth}`
+      this.hpText.innerHTML = `${ICONS.heart}${Math.ceil(g.health)} / ${max}`
     })
     this.set('bio', g.biomass, () => { this.bio.innerHTML = `${ICONS.biomass}${g.biomass}`; this.pop(this.bio) })
     this.set('form', f.id, () => {
       this.form.style.setProperty('--c', color(f.branch))
-      this.form.innerHTML = `${f.branch ? ICONS[BRANCH[f.branch].icon] : ICONS.slime}${f.branch ? stageName(f.id) : 'Slime'}`
-      this.ability.hidden = !f.ability
-      if (f.ability) { this.ability.style.setProperty('--c', color(f.branch)); this.ability.innerHTML = `${ICONS[f.ability]}<em>${ABILITY_NAME[f.ability]}</em><kbd>E</kbd>`; this.ability.setAttribute('aria-label', ABILITY_NAME[f.ability]) }
+      this.form.innerHTML = `${f.branch ? ICONS[BRANCH[f.branch].icon] : ICONS.slime}${f.stage > 1 ? f.name : f.branch ? stageName(f.id) : 'Slime'}`
+      for (const [b, a, k] of [[this.ability, f.ability, 'E'], [this.ability2, f.ability2, 'R']] as const) {
+        b.hidden = !a
+        if (!a) continue
+        b.style.setProperty('--c', color((Object.keys(BRANCH) as Branch[]).find(q => BRANCH[q].icon === a)!))
+        b.innerHTML = `${ICONS[a]}<em>${ABILITY_NAME[a]}</em><kbd>${k}</kbd>`
+        b.setAttribute('aria-label', ABILITY_NAME[a])
+      }
     })
     for (const d of Object.keys(this.diets) as Diet[]) this.set(d, g.diet[d], () => { this.diets[d].innerHTML = `${ICONS[d]}${g.diet[d]}`; if (g.diet[d]) this.pop(this.diets[d]) })
-    const total = f.ability ? ABILITIES[f.ability][f.stage === 2 ? 1 : 0].cooldown : 1
-    this.ability.style.setProperty('--cd', String(Math.round((p.abilityCd / total) * 60) / 60))
+    this.ability.style.setProperty('--cd', String(Math.round((p.abilityCd / (sim.cooldown(0) || 1)) * 60) / 60))
+    if (f.ability2) this.ability2.style.setProperty('--cd', String(Math.round((p.ability2Cd / sim.cooldown(1)) * 60) / 60))
     this.attack.style.setProperty('--cd', String(Math.round((p.attackCd / B.attack.cooldown) * 20) / 20))
     const obj = objective(sim)
     this.set('obj', obj.text, () => { this.objective.innerHTML = `<i class="point">${ICONS.point}</i><span></span>`; this.objective.lastElementChild!.textContent = obj.text; this.last.aim = null })
@@ -135,7 +143,7 @@ export class UI {
     this.set('boss', name, () => { this.boss.hidden = !name; this.boss.firstElementChild!.textContent = name })
     if (b) this.bossBar.style.transform = `scaleX(${Math.max(0, b.health / SPECIES[b.species].health)})`
     this.hurt = Math.max(0, this.hurt - dt * 1.8)
-    const low = p.alive && g.health < f.maxHealth * 0.3 ? 0.45 : 0
+    const low = p.alive && g.health < max * 0.3 ? 0.45 : 0
     this.vignette.style.opacity = String(Math.max(this.hurt, low))
     this.drawOverlays(sim, view, dt)
     this.drawMap(sim)
@@ -167,6 +175,7 @@ export class UI {
         break
       }
       case 'unlock': { const f = FORMS[e.form]; this.toast(`${stageName(e.form)} unlocked. Evolve at the root hollow for ${price(sim.progress, e.form)} biomass.`, BRANCH[f.branch!].icon, color(f.branch), 5500); break }
+      case 'learn': { const m = MUTATIONS[e.id]; this.toast(`Mutation learned: ${m.name}. ${m.blurb} Wear it at the root hollow.`, m.icon, 'var(--jelly)', 5500); break }
       case 'evolve': this.toast(`You are now ${FORMS[e.form].name}.`, 'slime', color(FORMS[e.form].branch)); break
       case 'deep-water': this.toast('Too deep. Only amphibious forms can swim here.', 'warn', 'var(--amphibious)'); break
       case 'ability-rejected': this.toast('No room to land there. Leap is still ready.', 'leap', 'var(--amphibious)', 1600); break
@@ -312,21 +321,53 @@ export class UI {
     this.dialog('The Bramble Boar has fallen', `You won as ${FORMS[g.form].name}, after eating ${g.diet.beetle} beetles, ${g.diet.frog} frogs and ${g.diet.spider} spiders.\nThe woodland is yours. The boar will not return, and every form is still there to unlock.`, [{ label: 'Keep exploring', kind: 'main', act: go }])
   }
 
-  evolution(sim: Sim, choose: (id: FormId) => void, close: () => void) {
-    const scroll = this.sheet?.querySelector('.evo')?.scrollTop ?? 0
-    const g = sim.progress, c = el('div', 'card evo', '', this.openSheet())
+  private tab: 'forms' | 'mutations' = 'forms'
+  evolution(sim: Sim, choose: (id: FormId) => void, mutate: (id: (typeof MUTATION_IDS)[number]) => void, close: () => void) {
+    const old = this.sheet?.querySelector('.evo') as HTMLElement | null, scroll = old?.dataset.tab === this.tab ? old.scrollTop : 0
+    const g = sim.progress, c = el('div', 'card evo', '', this.openSheet()), known = learned(g), room = slots(g)
+    c.dataset.tab = this.tab
     const hd = el('header', '', '<h2>Evolve</h2>', c), r = el('div', '', `<span class="chip bio">${ICONS.biomass}${g.biomass}</span>`, hd), x = el('button', 'btn', '', r)
     x.textContent = 'Close'; x.onclick = close
+    const tabs = el('div', 'tabs', '', c)
+    tabs.setAttribute('role', 'tablist')
+    for (const [id, label] of [['forms', 'Forms'], ['mutations', `Mutations ${g.mutations.length}/${room}`]] as const) {
+      const b = el('button', 'btn tab', '', tabs)
+      b.textContent = label; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(this.tab === id))
+      b.onclick = () => { this.tab = id; this.evolution(sim, choose, mutate, close) }
+    }
+    if (this.tab === 'forms') this.formTree(sim, c, choose)
+    else {
+      el('p', 'note', '', c).textContent = room ? `Wear up to ${room} at once. Swapping is free here. ${room < 3 ? 'Stronger forms open more slots.' : ''}` : 'Your first evolution opens a mutation slot. What you learn now is kept.'
+      const grid = el('div', 'mutations', '', c)
+      for (const id of MUTATION_IDS) {
+        const m = MUTATIONS[id], on = wears(g, id), have = known.includes(id), full = !on && g.mutations.length >= room, left = m.learn.n - mutationCount(g, id)
+        const what = m.learn.diet ? (left === 1 ? m.learn.diet : PLURAL[m.learn.diet]) : m.learn.mantis ? (left === 1 ? 'mantis' : 'mantises') : left === 1 ? 'Elder' : 'Elders'
+        const d = el('div', `form mutation ${have ? '' : 'locked'} ${on ? 'now' : ''}`, `<span class="glyph">${ICONS[m.icon]}</span><b>${m.name}</b><small>${m.blurb}</small>`, grid)
+        d.dataset.mutation = id
+        const b = el('button', `btn ${have && (on || !full) ? 'main' : ''}`, '', d)
+        b.disabled = !have || full
+        b.innerHTML = !have ? `${ICONS.lock}Eat ${left} more ${what}` : on ? `${ICONS.check}Wearing · take off` : full ? (room ? 'Slots full' : 'Needs a slot') : 'Wear'
+        b.onclick = () => mutate(id)
+      }
+    }
+    c.scrollTop = scroll
+    if (!scroll) this.focusFirst()
+  }
+
+  private formTree(sim: Sim, c: HTMLElement, choose: (id: FormId) => void) {
+    const g = sim.progress
     const card = (id: FormId, into: HTMLElement) => {
-      const f = FORMS[id], block = evolveBlock(g, id, sim.context), cost = price(g, id), open = g.unlocked.includes(id)
-      const d = el('div', `form ${open ? '' : 'locked'} ${block === 'current' ? 'now' : ''}`, `${f.stage === 2 ? '<span class="link"></span>' : ''}<img alt="" src="${import.meta.env.BASE_URL}previews/${id}.webp"><b></b><small></small>`, into)
+      const f = FORMS[id], block = evolveBlock(g, id, sim.context), cost = price(g, id), open = g.unlocked.includes(id), m = missing(g, id)
+      const d = el('div', `form ${open ? '' : 'locked'} ${block === 'current' ? 'now' : ''}`, `${f.stage > 1 && !f.hybrid ? '<span class="link"></span>' : ''}<img alt="" src="${import.meta.env.BASE_URL}previews/${id}.webp"><b></b><small></small>`, into)
       d.dataset.form = id
-      d.querySelector('b')!.textContent = f.branch ? `${f.name} · Stage ${f.stage === 2 ? 'II' : 'I'}` : f.name
+      d.style.setProperty('--c', color(f.branch))
+      d.querySelector('b')!.textContent = f.hybrid || !f.branch ? f.name : `${f.name} · ${f.stage === 3 ? 'Apex' : `Stage ${f.stage === 2 ? 'II' : 'I'}`}`
       d.querySelector('small')!.textContent = f.blurb
       const b = el('button', `btn ${block ? '' : 'main'}`, '', d)
       b.disabled = !!block
-      const have = f.diet ? g.diet[f.diet] : 0, need = f.diet ? `Eat ${Math.max(0, f.threshold - have)} more ${PLURAL[f.diet]}` : ''
-      b.innerHTML = block === 'current' ? `${ICONS.check}Current form` : block === 'locked' ? `${ICONS.lock}${have >= f.threshold ? 'Unlock Stage I first' : `${need} · ${cost} biomass`}` : block === 'needs-stage-1' ? `${ICONS.lock}Evolve to Stage I first · ${cost} biomass`
+      const eat = m.diet.map(([q, n]) => `${n} more ${n === 1 ? q : PLURAL[q]}`).join(' and '), first = f.requires.filter(q => !g.purchased.includes(q)).map(stageName).join(' and ')
+      const need = [eat && `Eat ${eat}`, m.elder && `Swallow ${ELDER_NAME[m.elder]}`].filter(Boolean).join(' · ') || `Evolve to ${first} first`
+      b.innerHTML = block === 'current' ? `${ICONS.check}Current form` : block === 'locked' ? `${ICONS.lock}${need} · ${cost} biomass` : block === 'needs-form' ? `${ICONS.lock}Evolve to ${first} first · ${cost} biomass`
         : block === 'biomass' ? `${ICONS.biomass}Needs ${cost - g.biomass} more biomass (${cost})` : cost === 0 ? 'Return for free' : `${ICONS.biomass}${g.purchased.includes(id) ? 'Switch' : 'Evolve'} for ${cost}`
       b.onclick = () => { b.disabled = true; choose(id) }
     }
@@ -334,11 +375,11 @@ export class UI {
     for (const br of Object.keys(BRANCH) as Branch[]) {
       const i = BRANCH[br], n = g.diet[i.diet], s = el('section', 'branch', `<h3>${ICONS[i.diet]}${i.name}<span>${n} ${n === 1 ? i.diet : PLURAL[i.diet]} eaten</span></h3>`, grid)
       s.style.setProperty('--c', color(br))
-      card(`${br}1` as FormId, s); card(`${br}2` as FormId, s)
+      for (const k of [1, 2, 3]) card(`${br}${k}` as FormId, s)
     }
+    const h = el('section', 'branch hybrids', '<h3>Hybrids<span>Two branches, both abilities</span></h3>', c), row = el('div', 'branches', '', h)
+    for (const id of HYBRIDS) card(id, row)
     card('slime', el('footer', '', '', c))
-    c.scrollTop = scroll
-    if (!scroll) this.focusFirst()
   }
 }
 
@@ -355,11 +396,14 @@ export function objective(sim: Sim): { text: string; at?: Vec } {
   const near = (l: Vec[]) => [...l].sort((a, b) => dist(a, p) - dist(b, p))[0]
   const prey = (d: Diet) => near(sim.creatures.filter(c => c.species === d && c.life === 'alive' && (sim.form.canSwim || dist(c, MAP.pond) > 4)))
   if (g.victory) { const left = FORM_IDS.length - g.purchased.length; return { text: left ? `Explore freely. ${left} form${left > 1 ? 's' : ''} left to grow.` : 'Every form grown. The woodland is yours.' } }
-  const next = FORM_IDS.find(id => g.unlocked.includes(id) && !g.purchased.includes(id) && (!FORMS[id].requires || g.purchased.includes(FORMS[id].requires!)))
-  const strong = g.purchased.some(id => FORMS[id].stage === 2)
+  // Hybrids are a side path, so the objective never pushes them.
+  const ready = (id: FormId) => g.unlocked.includes(id) && !g.purchased.includes(id) && !FORMS[id].hybrid && FORMS[id].requires.every(q => g.purchased.includes(q))
+  const apex = FORM_IDS.find(id => FORMS[id].stage === 3 && ready(id)), next = FORM_IDS.find(id => FORMS[id].stage < 3 && ready(id))
+  if (apex && g.biomass >= price(g, apex)) return { text: `Evolve to ${stageName(apex)} at the root hollow.`, at: MAP.hollow }
+  const strong = g.purchased.some(id => FORMS[id].stage >= 2)
   if (strong) {
     const e = near(sim.creatures.filter(c => ELDERS.includes(c.species as never) && c.life !== 'consumed')) as (typeof sim.creatures)[number] | undefined
-    if (!e) return { text: 'Defeat the Bramble Boar in the north.', at: MAP.arena }
+    if (!e) return { text: apex ? `Face the Bramble Boar, or gather ${price(g, apex) - g.biomass} more biomass for ${stageName(apex)}.` : 'Defeat the Bramble Boar in the north.', at: MAP.arena }
     const s = SPECIES[e.species]
     return { text: `Elders swallowed: ${g.elders.length} of 3. Find ${s.name}, ${ZONE[s.elder!]}.`, at: e }
   }

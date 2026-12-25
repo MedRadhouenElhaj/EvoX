@@ -1,7 +1,8 @@
 import { DIETS, FORMS, FORM_IDS, type FormId } from '../data/forms'
-import { newProgress, type Progress } from '../sim/progression'
+import { MUTATION_IDS } from '../data/mutations'
+import { learned, maxHealth, newProgress, refreshUnlocks, slots, type Progress } from '../sim/progression'
 
-export const SAVE_VERSION = 3
+export const SAVE_VERSION = 4
 export const SAVE_KEY = 'evox.save'
 export const BACKUP_KEY = 'evox.save.unreadable'
 
@@ -26,6 +27,8 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
   }),
   // Version 2 predates the elders.
   2: d => ({ ...d, version: 3, progress: { ...(d.progress as Raw), elders: [] } }),
+  // Version 3 predates mutations, hybrids and apex forms.
+  3: d => ({ ...d, version: 4, progress: { ...(d.progress as Raw), mantis: 0, mutations: [] } }),
 }
 
 const obj = (v: unknown, what: string): Raw => {
@@ -64,9 +67,16 @@ export function validate(input: unknown): { data: SaveData; migrated: boolean } 
   if (!Array.isArray(p.elders) || p.elders.some(e => !DIETS.includes(e))) throw new Error('elders list is invalid')
   const progress: Progress = {
     ...newProgress(), form, purchased, unlocked, victory: p.victory, elders: [...new Set(p.elders as Progress['elders'])],
-    biomass: int(p.biomass, 1e6, 'biomass'), health: num(p.health, 0.001, FORMS[form].maxHealth, 'health'),
+    biomass: int(p.biomass, 1e6, 'biomass'), health: 1, mantis: int(p.mantis, 1e6, 'mantis count'),
     diet: Object.fromEntries(DIETS.map(k => [k, int(diet[k], 1e6, `${k} count`)])) as Progress['diet'],
   }
+  // Worn mutations are free to change, so quietly drop any that no longer fit.
+  if (!Array.isArray(p.mutations)) throw new Error('mutations list is invalid')
+  const known = learned(progress), worn = p.mutations as unknown[]
+  progress.mutations = MUTATION_IDS.filter(m => worn.includes(m) && known.includes(m)).slice(0, slots(progress))
+  progress.health = Math.min(maxHealth(progress), num(p.health, 0.001, FORMS[form].maxHealth + 25, 'health'))
+  // Forms added since this save was written may already be earned.
+  refreshUnlocks(progress)
   // Settings are not worth losing a save over: fall back field by field.
   const s = (typeof d.settings === 'object' && d.settings ? d.settings : {}) as Raw, def = defaultSettings()
   const pick = <T,>(v: unknown, ok: T[], fallback: T) => (ok.includes(v as T) ? (v as T) : fallback)

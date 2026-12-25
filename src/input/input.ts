@@ -1,5 +1,6 @@
 import type { Input } from '../sim/sim'
 
+type ButtonId = 'attack' | 'ability' | 'ability2'
 const KEYS: Record<string, [number, number]> = { KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] }
 
 /** iOS turns a held finger into text selection, a magnifier or a callout unless touchstart is cancelled. Pointer events still fire. */
@@ -10,10 +11,10 @@ export class Controls {
   private keys = new Set<string>()
   private mouseAttack = false
   /** pointerId -> held touch button */
-  private buttons = new Map<number, { el: HTMLElement; id: 'attack' | 'ability' }>()
+  private buttons = new Map<number, { el: HTMLElement; id: ButtonId }>()
   private stick: { id: number; x: number; y: number; dx: number; dy: number } | null = null
   /** Short taps must survive until the next simulation step. */
-  private tapped = { attack: false, ability: false }
+  private tapped = { attack: false, ability: false, ability2: false }
   enabled = false
   onAny = () => {}
   onKey = (_code: string) => {}
@@ -29,6 +30,7 @@ export class Controls {
       this.keys.add(e.code)
       if (e.code === 'Space') this.tapped.attack = true
       if (e.code === 'KeyE') this.tapped.ability = true
+      if (e.code === 'KeyR') this.tapped.ability2 = true
     })
     addEventListener('keyup', e => this.keys.delete(e.code))
     canvas.addEventListener('pointerdown', e => {
@@ -78,7 +80,7 @@ export class Controls {
   }
   private drawStick = () => {}
 
-  bindButton(el: HTMLElement, id: 'attack' | 'ability') {
+  bindButton(el: HTMLElement, id: ButtonId) {
     noDefaults(el)
     el.addEventListener('pointerdown', e => {
       if (!this.enabled) return
@@ -99,7 +101,7 @@ export class Controls {
     for (const b of this.buttons.values()) b.el.classList.remove('held')
     this.buttons.clear()
     this.stick = null
-    this.tapped = { attack: false, ability: false }
+    this.tapped = { attack: false, ability: false, ability2: false }
     this.drawStick()
   }
 
@@ -109,9 +111,9 @@ export class Controls {
     const l = Math.hypot(x, z)
     if (l > 1) { x /= l; z /= l }
     const held = (id: string) => [...this.buttons.values()].some(b => b.id === id)
-    return { x, z, attack: this.mouseAttack || this.keys.has('Space') || held('attack') || this.tapped.attack, ability: this.keys.has('KeyE') || held('ability') || this.tapped.ability }
+    return { x, z, attack: this.mouseAttack || this.keys.has('Space') || held('attack') || this.tapped.attack, ability: this.keys.has('KeyE') || held('ability') || this.tapped.ability, ability2: this.keys.has('KeyR') || held('ability2') || this.tapped.ability2 }
   }
   /** Call after a step has seen the input. */
-  consumed() { this.tapped.attack = this.tapped.ability = false }
-  get idle() { const i = this.read(); return !i.x && !i.z && !i.attack && !i.ability }
+  consumed() { this.tapped.attack = this.tapped.ability = this.tapped.ability2 = false }
+  get idle() { const i = this.read(); return !i.x && !i.z && !i.attack && !i.ability && !i.ability2 }
 }

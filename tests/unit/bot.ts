@@ -29,7 +29,8 @@ export function boarBot(s: Sim, attack: boolean): Input {
     const gap = dist(p, b) - SPECIES.boar.radius
     if (gap > 1.1) Object.assign(i, dir(p, b))
     i.attack = gap < 1.5
-    i.ability = gap < 4 && facing(p, b)
+    i.ability = gap < (s.form.ability === 'leap' ? 7 : 4) && facing(p, b)
+    i.ability2 = i.ability && p.abilityCd > 0
   } else {
     if (dist(p, b) < 6) Object.assign(i, dir(p, b, -1))
     if (s.form.ability === 'venom' && attack) { i.ability = true; if (Math.abs(i.x) + Math.abs(i.z) < 0.1) Object.assign(i, dir(p, b, 0.2)) }
@@ -60,7 +61,7 @@ export function elderBot(s: Sim, e: Creature, attack: boolean): Input {
   if (charging) { const g = side.get(s) ?? 1; Object.assign(i, { x: fd.z * g, z: -fd.x * g }) }
   else if (e.leap && (e.mood === 'leap' || e.mood === 'leap-windup')) { if (dist(p, e.leap.to) < ELDER.leap.radius + 0.7) { Object.assign(i, escape(p, e.leap.to, e.home)); return i } }
   else if (e.mood === 'windup') Object.assign(i, escape(p, e, e.home))
-  else if (e.mood === 'recover' && attack && e.t > 0.4) { if (gap > 1.1) Object.assign(i, dir(p, e)); i.attack = gap < 1.5; i.ability = gap < 4 && facing(p, e) }
+  else if (e.mood === 'recover' && attack && e.t > 0.4) { if (gap > 1.1) Object.assign(i, dir(p, e)); i.attack = gap < 1.5; i.ability = gap < 4 && facing(p, e); i.ability2 = i.ability && p.abilityCd > 0 }
   else if (pup && attack) { if (pup.mood === 'windup') Object.assign(i, dir(p, pup, -1)); else { Object.assign(i, dir(p, pup, 0.4)); i.attack = Math.floor(s.time * 4) % 3 !== 0 } }
   else if (dist(p, e) < 4.5) { Object.assign(i, escape(p, e, e.home)); return i }
   if (dist(p, e.home) > 6) { const h = dir(p, e.home, 0.8); i.x += h.x; i.z += h.z }
@@ -72,6 +73,7 @@ export class RunBot {
   private path: Vec[] = []
   private until = 0
   private goal: Vec = MAP.hollow
+  private get three() { return this.two.replace('2', '3') as FormId }
   constructor(private s: Sim, private diet: Diet, private one: FormId, private two: FormId) {}
   private go(to: Vec, i: Input) {
     const { s } = this, p = s.player, swim = s.form.canSwim
@@ -82,7 +84,7 @@ export class RunBot {
   input(): Input {
     const { s } = this, g = s.progress, p = s.player, i = none()
     if (!p.alive) return i
-    const want = [this.two, this.one].find(f => !g.purchased.includes(f) && !['locked', 'biomass', 'needs-stage-1'].includes(evolveBlock(g, f, { inHollow: true, alive: true, inCombat: false }) ?? ''))
+    const want = [this.three, this.two, this.one].find(f => !g.purchased.includes(f) && !['locked', 'biomass', 'needs-form'].includes(evolveBlock(g, f, { inHollow: true, alive: true, inCombat: false }) ?? ''))
     if (want) {
       if (s.canEvolve) { s.evolve(want); return i }
       if (!inHollow(p, -1)) this.go(MAP.hollow, i)
@@ -93,10 +95,11 @@ export class RunBot {
       if (elder.life === 'remains') { this.go(elder, i); return i }
       if (s.fight === elder) return elderBot(s, elder, true)
     }
-    const ready = g.form === this.two && g.health > 85
+    const ready = (g.form === this.two || g.form === this.three) && g.health > 85
+    const grow = g.unlocked.includes(this.three) && !g.purchased.includes(this.three)
     if (ready && elder) { this.go(elder, i); return i }
     const boar = s.boar
-    if (ready || (boar && boar.mood !== 'idle' && boar.mood !== 'return' && boar.life === 'alive' && dist(p, MAP.arena) < 13)) {
+    if ((ready && !grow) || (boar && boar.mood !== 'idle' && boar.mood !== 'return' && boar.life === 'alive' && dist(p, MAP.arena) < 13)) {
       if (boar && boar.mood !== 'idle' && boar.mood !== 'return' && dist(p, MAP.arena) < 14) return boarBot(s, true)
       this.go({ x: MAP.arena.x, z: MAP.arena.z + 6 }, i)
       return i
