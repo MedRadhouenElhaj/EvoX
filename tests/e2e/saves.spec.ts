@@ -13,7 +13,7 @@ test('an unreadable save is explained, kept, and only replaced on request', asyn
 })
 test('a version 1 save is migrated', async ({ page }) => {
   await open(page, { save: { version: 1, form: 'armored1', forms: ['slime', 'armored1'], diet: { beetle: 7, frog: 0, spider: 0 }, biomass: 4, health: 80 }, button: 'Continue' })
-  expect(await progress(page)).toMatchObject({ form: 'armored1', biomass: 4, health: 80 }); expect((await saved(page)).version).toBe(2)
+  expect(await progress(page)).toMatchObject({ form: 'armored1', biomass: 4, health: 80 }); expect((await saved(page)).version).toBe(3)
 })
 test('blocked storage still plays and says progress cannot be saved', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError') } }))

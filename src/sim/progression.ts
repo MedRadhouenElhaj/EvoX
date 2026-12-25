@@ -11,10 +11,12 @@ export interface Progress {
   biomass: number
   health: number
   victory: boolean
+  /** Elders swallowed, by the diet they rule. Each one strips a layer of the boar's brambles. */
+  elders: Diet[]
 }
 
 export const newProgress = (): Progress => ({
-  form: 'slime', unlocked: ['slime'], purchased: ['slime'], diet: { beetle: 0, frog: 0, spider: 0 }, biomass: 0, health: BALANCE.player.maxHealth, victory: false,
+  form: 'slime', unlocked: ['slime'], purchased: ['slime'], diet: { beetle: 0, frog: 0, spider: 0 }, biomass: 0, health: BALANCE.player.maxHealth, victory: false, elders: [],
 })
 
 /** Adds every form whose requirements are now met and returns the new ones. */

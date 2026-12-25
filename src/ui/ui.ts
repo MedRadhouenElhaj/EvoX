@@ -1,8 +1,8 @@
 import './ui.css'
 import { ABILITIES, BALANCE as B } from '../data/balance'
 import { FORMS, FORM_IDS, type Branch, type Diet, type FormId } from '../data/forms'
-import { SPECIES } from '../data/species'
-import { MAP } from '../data/world'
+import { ELDERS, SPECIES, type SpeciesId } from '../data/species'
+import { MAP, dist, type Vec } from '../data/world'
 import { evolveBlock, price } from '../sim/progression'
 import type { Sim, SimEvent } from '../sim/sim'
 import type { View } from '../render/view'
@@ -68,7 +68,7 @@ export class UI {
     pause.setAttribute('aria-label', 'Pause')
     pause.onclick = () => this.onPause()
 
-    this.boss = el('div', 'boss', 'Bramble Boar<div class="bar"><i></i></div>', h)
+    this.boss = el('div', 'boss', '<span></span><div class="bar"><i></i></div>', h)
     this.boss.hidden = true
     this.bossBar = this.boss.querySelector('i')!
     this.toasts = el('div', 'toasts', '', h)
@@ -120,16 +120,20 @@ export class UI {
     this.ability.style.setProperty('--cd', String(Math.round((p.abilityCd / total) * 60) / 60))
     this.attack.style.setProperty('--cd', String(Math.round((p.attackCd / B.attack.cooldown) * 20) / 20))
     const obj = objective(sim)
-    this.set('obj', obj, () => (this.objective.textContent = obj))
+    this.set('obj', obj.text, () => { this.objective.innerHTML = `<i class="point">${ICONS.point}</i><span></span>`; this.objective.lastElementChild!.textContent = obj.text; this.last.aim = null })
+    // The camera never turns, so a screen angle is a compass bearing.
+    const far = !!obj.at && dist(obj.at, p) > 3, aim = far ? Math.round((Math.atan2(obj.at!.x - p.x, p.z - obj.at!.z) * 180) / Math.PI / 5) * 5 : 'off'
+    this.set('aim', aim, () => { const i = this.objective.firstElementChild as HTMLElement; i.hidden = !far; if (far) i.style.rotate = `${aim}deg` })
     const ready = sim.canEvolve, choices = FORM_IDS.filter(id => !evolveBlock(g, id, sim.context) && (id !== 'slime' || g.purchased.length > 1)).length
     const label = !ready ? '' : `Evolve${this.touch ? '' : ' (Q)'}${choices ? ` · ${choices} ready` : ''}`
     this.set('evo', label, () => { this.evolveBtn.hidden = !label; this.evolveBtn.textContent = label })
     const hint = this.hintText(sim, taught)
     this.set('hint', hint, () => { this.hint.hidden = !hint; this.hint.innerHTML = hint ?? '' })
     this.set('warn', saveOk, () => { this.warn.hidden = saveOk; this.warn.querySelector('span')!.textContent = 'Progress cannot be saved in this browser right now.' })
-    const b = sim.boar, fight = !!b && b.life === 'alive' && b.mood !== 'idle' && b.mood !== 'return'
-    this.set('boss', fight, () => (this.boss.hidden = !fight))
-    if (b && fight) this.bossBar.style.transform = `scaleX(${b.health / SPECIES.boar.health})`
+    const b = sim.fight, n = sim.brambles
+    const name = !b ? '' : b.species === 'boar' ? `Bramble Boar${n ? ` · ${n} bramble layer${n > 1 ? 's' : ''}` : ''}` : sim.gulpable(b) ? `${SPECIES[b.species].name} is weak. Hold Attack to swallow it!` : SPECIES[b.species].name
+    this.set('boss', name, () => { this.boss.hidden = !name; this.boss.firstElementChild!.textContent = name })
+    if (b) this.bossBar.style.transform = `scaleX(${Math.max(0, b.health / SPECIES[b.species].health)})`
     this.hurt = Math.max(0, this.hurt - dt * 1.8)
     const low = p.alive && g.health < f.maxHealth * 0.3 ? 0.45 : 0
     this.vignette.style.opacity = String(Math.max(this.hurt, low))
@@ -146,27 +150,30 @@ export class UI {
     if (!taught.includes('attack')) return sim.nearest(5, Math.PI) ? (t ? 'Tap Attack to chomp.' : `Tap ${key('Space')} or click to chomp.`) : 'Leave the hollow and follow the path. Beetles graze nearby.'
     if (!taught.includes('inhale')) return t ? 'Now hold Attack to inhale small prey and swallow it whole.' : `Now hold ${key('Space')} to inhale small prey and swallow it whole.`
     if (!taught.includes('consume')) return sim.creatures.some(c => c.life === 'remains') ? 'Stay close to the remains to consume them.' : 'Inhale a beetle, or chomp it until it stops moving.'
-    if (!taught.includes('evolve') && sim.progress.unlocked.length > 1 && sim.progress.biomass >= 15) return sim.safe ? (sim.inCombat ? 'Wait for the danger to pass, then evolve.' : null) : 'You can evolve. Return to the root hollow, the bright ring on your map.'
+    if (!taught.includes('evolve') && sim.progress.unlocked.length > 1 && FORM_IDS.some(id => id !== 'slime' && sim.progress.unlocked.includes(id) && sim.progress.biomass >= price(sim.progress, id))) return sim.safe ? (sim.inCombat ? 'Wait for the danger to pass, then evolve.' : null) : 'You can evolve. Return to the root hollow, the bright ring on your map.'
     if (!taught.includes('ability') && sim.form.ability) return t ? `Tap ${ABILITY_NAME[sim.form.ability]} to use your new ability.` : `Press ${key('E')} to ${sim.form.ability === 'venom' ? 'spit venom' : sim.form.ability}.`
     return null
   }
 
   handle(e: SimEvent, sim: Sim) {
     switch (e.type) {
-      case 'hit': { const c = sim.creatures.find(q => q.id === e.id); this.float(e.x, (c?.species === 'boar' ? 2.4 : 1.1) + Math.random() * 0.3, e.z, `${e.poison ? ICONS.venom : ''}${Math.round(e.amount)}`, e.poison ? 'poison' : ''); break }
+      case 'hit': { const c = sim.creatures.find(q => q.id === e.id); this.float(e.x, (c && SPECIES[c.species].radius > 1 ? 2.4 : 1.1) + Math.random() * 0.3, e.z, `${e.poison ? ICONS.venom : ''}${Math.round(e.amount)}`, e.poison ? 'poison' : ''); break }
       case 'hurt': this.hurt = 0.85; this.float(sim.player.x, 1.3, sim.player.z, `−${Math.round(e.amount)}`, 'hurt'); break
       case 'consume': {
         this.float(e.x, 1, e.z, `${ICONS.biomass}+${e.biomass}`, 'gain')
         if (e.heal >= 1) this.float(e.x + 0.7, 0.6, e.z, `${ICONS.heart}+${Math.round(e.heal)}`, 'gain')
         const d = e.diet
-        if (d && sim.progress.diet[d] === 1) { const br = (Object.keys(BRANCH) as Branch[]).find(b => BRANCH[b].diet === d)!; this.toast(`${SPECIES[d].name}: eat 5 to unlock the ${BRANCH[br].name} branch.`, d, color(br)) }
+        if (d && sim.progress.diet[d] === 1 && !SPECIES[e.species].elder) { const br = (Object.keys(BRANCH) as Branch[]).find(b => BRANCH[b].diet === d)!; this.toast(`${SPECIES[d].name}: eat ${FORMS[`${br}1` as FormId].threshold} to unlock the ${BRANCH[br].name} branch.`, d, color(br)) }
         break
       }
       case 'unlock': { const f = FORMS[e.form]; this.toast(`${stageName(e.form)} unlocked. Evolve at the root hollow for ${price(sim.progress, e.form)} biomass.`, BRANCH[f.branch!].icon, color(f.branch), 5500); break }
       case 'evolve': this.toast(`You are now ${FORMS[e.form].name}.`, 'slime', color(FORMS[e.form].branch)); break
       case 'deep-water': this.toast('Too deep. Only amphibious forms can swim here.', 'warn', 'var(--amphibious)'); break
       case 'ability-rejected': this.toast('No room to land there. Leap is still ready.', 'leap', 'var(--amphibious)', 1600); break
-      case 'boar-wake': this.toast('The Bramble Boar charges in a straight line. Step aside, then strike while it recovers.', 'boar', 'var(--danger)', 5000); break
+      case 'boar-wake': this.toast(sim.brambles ? `Brambles blunt your attacks. Swallow ${sim.brambles === 3 ? 'the three Elders' : `${sim.brambles} more Elder${sim.brambles > 1 ? 's' : ''}`} to strip them.` : 'The boar is bare! Sidestep its charge, then strike while it recovers.', 'boar', 'var(--danger)', 5500); break
+      case 'elder-wake': this.toast(TIPS[e.species] ?? '', SPECIES[e.species].elder!, 'var(--danger)', 5500); break
+      case 'elder-reset': this.toast(`You left the den. ${SPECIES[e.species].name} has recovered.`, SPECIES[e.species].elder!, 'var(--danger)'); break
+      case 'elder-eaten': this.toast(e.left ? `${SPECIES[e.species].name} swallowed! The boar loses a layer of brambles. ${e.left} left.` : `${SPECIES[e.species].name} swallowed! The boar's brambles are gone.`, 'boar', 'var(--jelly)', 6000); break
       case 'boar-reset': if (sim.player.alive) this.toast('You left the arena. The boar has recovered.', 'boar', 'var(--danger)'); break
       case 'death': this.veil.innerHTML = `<div>You were defeated<small>${e.lost ? `You lost ${e.lost} biomass. ` : ''}Your forms and diet knowledge are safe.</small></div>`; this.veil.classList.add('on'); break
       case 'respawn': this.veil.classList.remove('on'); break
@@ -199,7 +206,7 @@ export class UI {
     })
     const barOn = new Set<number>(), alertOn = new Set<number>()
     for (const c of sim.creatures) {
-      if (c.life !== 'alive' || c.species === 'boar') continue
+      if (c.life !== 'alive' || c.species === 'boar' || SPECIES[c.species].elder) continue
       const max = SPECIES[c.species].health, top = c.species === 'mantis' ? 2.5 : 1.25
       if (c.health >= max && c.mood !== 'windup') continue
       const s = view.project(c.x, top, c.z)
@@ -227,7 +234,7 @@ export class UI {
     const X = (x: number) => (x + 52) * k
     g.fillStyle = '#6dbb5c'; g.fillRect(0, 0, S, S)
     const disc = (z: { x: number; z: number; r: number }, col: string) => { g.fillStyle = col; g.beginPath(); g.arc(X(z.x), X(z.z), z.r * k, 0, 7); g.fill() }
-    disc(MAP.grove, '#c3d94f'); disc(MAP.thicket, '#75609a'); disc(MAP.rocks, '#a5aaa0'); disc(MAP.arena, '#8f4a55')
+    disc(MAP.grove, '#c3d94f'); disc(MAP.thicket, '#75609a'); disc(MAP.rocks, '#a5aaa0'); disc(MAP.arena, '#8f4a55'); for (const d of Object.values(MAP.dens)) disc(d, '#b98d5c')
     g.strokeStyle = '#ecd08f'; g.lineWidth = 6; g.lineCap = g.lineJoin = 'round'
     for (const p of MAP.paths) { g.beginPath(); p.forEach(([x, z], i) => (i ? g.lineTo(X(x), X(z)) : g.moveTo(X(x), X(z)))); g.stroke() }
     const P = MAP.pond
@@ -243,6 +250,7 @@ export class UI {
     g.drawImage(this.mapBase, 0, 0)
     const b = sim.boar
     if (b && b.life === 'alive') { g.fillStyle = '#fff'; g.beginPath(); g.arc(X(b.x), X(b.z), 11, 0, 7); g.fill(); g.fillStyle = '#c22f22'; g.beginPath(); g.moveTo(X(b.x) - 7, X(b.z) - 6); g.lineTo(X(b.x) + 7, X(b.z) - 6); g.lineTo(X(b.x), X(b.z) + 8); g.fill() }
+    for (const c of sim.creatures) if (SPECIES[c.species].elder && c.life !== 'consumed') { g.fillStyle = '#fff'; g.beginPath(); g.arc(X(c.x), X(c.z), 10, 0, 7); g.fill(); g.fillStyle = '#e07b1a'; g.beginPath(); g.arc(X(c.x), X(c.z), 6.5, 0, 7); g.fill() }
     g.save(); g.translate(X(p.x), X(p.z)); g.rotate(-p.facing + Math.PI)
     g.fillStyle = '#14312f'; g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath(); g.moveTo(0, -13); g.lineTo(9, 9); g.lineTo(-9, 9); g.closePath(); g.stroke(); g.fill(); g.restore()
   }
@@ -334,14 +342,30 @@ export class UI {
   }
 }
 
-export function objective(sim: Sim): string {
-  const g = sim.progress
-  if (g.victory) { const left = FORM_IDS.length - g.purchased.length; return left ? `Explore freely. ${left} form${left > 1 ? 's' : ''} left to grow.` : 'Every form grown. The woodland is yours.' }
+const TIPS: Partial<Record<SpeciesId, string>> = {
+  cinderback: 'Cinderback charges in a line. Lure it into a boulder to stun it, then strike.',
+  croaker: 'Old Croaker leaps onto the marked circle. Keep moving, then strike when it tires.',
+  broodmother: 'Broodmother pounces and calls her young. Swallow them to heal.',
+}
+const ZONE: Record<Diet, string> = { beetle: 'west of the beetle grove', frog: 'south of the pond', spider: 'deep in the spider thicket' }
+
+/** What to do next, and where it is. */
+export function objective(sim: Sim): { text: string; at?: Vec } {
+  const g = sim.progress, p = sim.player
+  const near = (l: Vec[]) => [...l].sort((a, b) => dist(a, p) - dist(b, p))[0]
+  const prey = (d: Diet) => near(sim.creatures.filter(c => c.species === d && c.life === 'alive' && (sim.form.canSwim || dist(c, MAP.pond) > 4)))
+  if (g.victory) { const left = FORM_IDS.length - g.purchased.length; return { text: left ? `Explore freely. ${left} form${left > 1 ? 's' : ''} left to grow.` : 'Every form grown. The woodland is yours.' } }
   const next = FORM_IDS.find(id => g.unlocked.includes(id) && !g.purchased.includes(id) && (!FORMS[id].requires || g.purchased.includes(FORMS[id].requires!)))
-  if (g.purchased.some(id => FORMS[id].stage === 2)) return 'Defeat the Bramble Boar in the north.'
-  if (next) { const c = price(g, next); return g.biomass >= c ? `Evolve to ${stageName(next)} at the root hollow.` : `Gather ${c - g.biomass} more biomass for ${stageName(next)}.` }
+  const strong = g.purchased.some(id => FORMS[id].stage === 2)
+  if (strong) {
+    const e = near(sim.creatures.filter(c => ELDERS.includes(c.species as never) && c.life !== 'consumed')) as (typeof sim.creatures)[number] | undefined
+    if (!e) return { text: 'Defeat the Bramble Boar in the north.', at: MAP.arena }
+    const s = SPECIES[e.species]
+    return { text: `Elders swallowed: ${g.elders.length} of 3. Find ${s.name}, ${ZONE[s.elder!]}.`, at: e }
+  }
+  if (next) { const c = price(g, next), d = FORMS[next].diet!; return g.biomass >= c ? { text: `Evolve to ${stageName(next)} at the root hollow.`, at: MAP.hollow } : { text: `Gather ${c - g.biomass} more biomass for ${stageName(next)}.`, at: prey(d) } }
   const owned = FORM_IDS.filter(id => FORMS[id].stage === 1 && g.purchased.includes(id)).sort((a, b) => g.diet[FORMS[b].diet!] - g.diet[FORMS[a].diet!])[0]
-  if (owned) { const d = FORMS[owned].diet!; return `Eat ${15 - g.diet[d]} more ${PLURAL[d]} for Stage II.` }
-  const best = (Object.keys(PLURAL) as Diet[]).sort((a, b) => g.diet[b] - g.diet[a])[0]
-  return g.diet[best] ? `Eat ${5 - g.diet[best]} more ${PLURAL[best]} to unlock a new form.` : 'Eat 5 of one prey: beetles, frogs or spiders.'
+  if (owned) { const f = FORMS[owned], d = f.diet!; return { text: `Eat ${FORMS[`${f.branch}2` as FormId].threshold - g.diet[d]} more ${PLURAL[d]} for Stage II.`, at: prey(d) } }
+  const best = (Object.keys(PLURAL) as Diet[]).sort((a, b) => g.diet[b] - g.diet[a])[0], need = FORMS.armored1.threshold
+  return g.diet[best] ? { text: `Eat ${need - g.diet[best]} more ${PLURAL[best]} to unlock a new form.`, at: prey(best) } : { text: `Eat ${need} of one prey: beetles, frogs or spiders.`, at: prey('beetle') }
 }

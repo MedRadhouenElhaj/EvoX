@@ -37,7 +37,7 @@ const results = await Promise.all(runs.map(async ([diet, one, two, mode]) => {
     down = next
   }
   const release = () => (mode === 'touch' ? fingers({ x: 0, z: 0 }) : Promise.all([...held].map(k => key(k, false))))
-  for (const end = Date.now() + 420000; Date.now() < end; ) {
+  for (const end = Date.now() + 1200000; Date.now() < end; ) {
     const i = await p.evaluate(() => think()); t = i
     if (i.won) { ended = 'won'; break }
     if (i.want) {

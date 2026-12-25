@@ -1,7 +1,7 @@
 import { DIETS, FORMS, FORM_IDS, type FormId } from '../data/forms'
 import { newProgress, type Progress } from '../sim/progression'
 
-export const SAVE_VERSION = 2
+export const SAVE_VERSION = 3
 export const SAVE_KEY = 'evox.save'
 export const BACKUP_KEY = 'evox.save.unreadable'
 
@@ -24,6 +24,8 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
     version: 2, savedAt: d.savedAt ?? 0, resume: 'hollow', settings: defaultSettings(), taught: [],
     progress: { form: d.form, unlocked: d.forms, purchased: d.forms, diet: d.diet, biomass: d.biomass, health: d.health, victory: d.victory ?? false },
   }),
+  // Version 2 predates the elders.
+  2: d => ({ ...d, version: 3, progress: { ...(d.progress as Raw), elders: [] } }),
 }
 
 const obj = (v: unknown, what: string): Raw => {
@@ -59,8 +61,9 @@ export function validate(input: unknown): { data: SaveData; migrated: boolean } 
   if (!purchased.includes(form)) throw new Error('current form was never purchased')
   if (purchased.some(f => !unlocked.includes(f))) throw new Error('a purchased form was never unlocked')
   if (typeof p.victory !== 'boolean') throw new Error('victory flag is invalid')
+  if (!Array.isArray(p.elders) || p.elders.some(e => !DIETS.includes(e))) throw new Error('elders list is invalid')
   const progress: Progress = {
-    ...newProgress(), form, purchased, unlocked, victory: p.victory,
+    ...newProgress(), form, purchased, unlocked, victory: p.victory, elders: [...new Set(p.elders as Progress['elders'])],
     biomass: int(p.biomass, 1e6, 'biomass'), health: num(p.health, 0.001, FORMS[form].maxHealth, 'health'),
     diet: Object.fromEntries(DIETS.map(k => [k, int(diet[k], 1e6, `${k} count`)])) as Progress['diet'],
   }

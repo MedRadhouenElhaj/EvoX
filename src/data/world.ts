@@ -28,6 +28,7 @@ export function waterAt(x: number, z: number): Water {
   return 'deep'
 }
 export const inHollow = (p: Vec, margin = 0) => dist(p, MAP.hollow) < MAP.hollow.r + margin
+export const DENS = Object.values(MAP.dens)
 export const inArena = (p: Vec, margin = 0) => dist(p, MAP.arena) < MAP.arena.r + margin
 
 export function pathDistance(x: number, z: number) {
@@ -72,9 +73,17 @@ function build(): Prop[] {
   const scatter = (n: number, cx: number, cz: number, rad: number, gap: number, path: number, f: (x: number, z: number) => void, ok = (_x: number, _z: number) => true) => {
     for (let i = 0, tries = 0; i < n && tries < n * 40; tries++) {
       const an = r() * Math.PI * 2, d = Math.sqrt(r()) * rad, x = cx + Math.cos(an) * d, z = cz + Math.sin(an) * d
-      if (Math.abs(x) > B - 0.5 || Math.abs(z) > B - 0.5 || inHollow({ x, z }, 2) || inArena({ x, z }, 4) || pondE(x, z) < 1.12 || pathDistance(x, z) < path || !clear(x, z, gap) || !ok(x, z)) continue
+      if (Math.abs(x) > B - 0.5 || Math.abs(z) > B - 0.5 || inHollow({ x, z }, 2) || inArena({ x, z }, 4) || pondE(x, z) < 1.12 || pathDistance(x, z) < path || DENS.some(d => dist({ x, z }, d) < d.r + 0.5) || !clear(x, z, gap) || !ok(x, z)) continue
       f(x, z); i++
     }
+  }
+  // Elder dens: open floor, bones, and boulders at the rim to bait a charge into.
+  for (const d of DENS) {
+    for (let i = 0; i < 7; i++) {
+      const an = (i / 7) * Math.PI * 2 + rand(-0.15, 0.15), x = d.x + Math.cos(an) * (d.r + 0.6), z = d.z + Math.sin(an) * (d.r + 0.6)
+      if (pathDistance(x, z) > 2.4 && Math.abs(x) < B - 1 && Math.abs(z) < B - 1) add('rock_b', x, z, rand(0.9, 1.3), 1.05)
+    }
+    add('bones', d.x - 3.4, d.z - 2.6, 0.8); add('bones', d.x + 3.2, d.z + 2.9, 0.65)
   }
   // Rocky loop: a ring of tall stones round an inner cluster.
   scatter(5, k.x, k.z, 3.4, 1.6, 1, (x, z) => add('rock_b', x, z, rand(1, 1.5), 1.05), (x, z) => Math.hypot(x - k.x, z - k.z) > 1)

@@ -6,11 +6,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { BALANCE } from '../data/balance'
 import { FORM_IDS, type FormId } from '../data/forms'
-import { BOAR, SPECIES, type SpeciesId } from '../data/species'
+import { BOAR, ELDER, SPECIES, type SpeciesId } from '../data/species'
 import { MAP, PROPS, waterAt, type Prop } from '../data/world'
 import type { Creature, Sim, SimEvent } from '../sim/sim'
 import { Anim } from './anim'
-import { meshes, type Assets } from './assets'
+import { meshes, type Assets, type ModelId } from './assets'
 import * as M from './materials'
 
 export type Quality = 'high' | 'medium' | 'low'
@@ -25,6 +25,7 @@ interface Particle { p: Vector3; v: Vector3; life: number; max: number; size: nu
 
 const mixAngle = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
 const Y = new Vector3(0, 1, 0)
+const modelOf = (s: SpeciesId) => (SPECIES[s].model ?? s) as ModelId
 
 export class View {
   renderer: WebGLRenderer
@@ -96,7 +97,7 @@ export class View {
     cross.visible = true; cross.position.y = 0; this.leap.add(cross)
     this.lane = decal(new PlaneGeometry(1, 1), '#ff4a3a', 0.35)
     this.lane.geometry.translate(0, 0, 0.5)
-    this.stomp = decal(new CircleGeometry(1, 40), '#ff4a3a', 0.3)
+    this.stomp = decal(new CircleGeometry(1, 40), '#ff4a3a', 0.5)
     const edge = decal(new RingGeometry(0.95, 1, 48), '#fff1d0', 0.95)
     edge.visible = true; edge.position.y = 0.01; this.stomp.add(edge)
     this.safeRing = decal(new RingGeometry(MAP.hollow.r - 0.12, MAP.hollow.r + 0.05, 72), '#8fffd0', 0.5)
@@ -226,6 +227,9 @@ export class View {
       case 'venom-hit': this.burst(e.x, 0.5, e.z, 10, ['#c46bff', '#d9ff4a'], 2.4); break
       case 'stomp': this.burst(e.x, 0.1, e.z, 30, ['#c9a08a', '#8a5a5a', '#ffd0a0'], 6, 0.14, 0.7, 9); this.shake(0.2); break
       case 'boar-crash': { const b = sim.boar; if (b) this.burst(b.x, 0.8, b.z, 22, ['#ff5a6e', '#6a3a4a', '#ffffff'], 5, 0.13); this.shake(0.22); break }
+      case 'elder-crash': this.burst(e.x, 0.8, e.z, 18, ['#c9b79a', '#ffffff', '#ffe27a'], 4.5, 0.12); this.shake(0.16); break
+      case 'brood': this.burst(e.x, 0.3, e.z, 24, ['#c46bff', '#ffffff'], 4.5, 0.11); this.shake(0.08); break
+      case 'elder-eaten': this.burst(p.x, 0.8, p.z, 40, ['#ffe27a', '#ff8fc8', '#7dffc4'], 5.5, 0.13, 1.2, 4); this.shake(0.15); break
       case 'victory': this.burst(0, 1.5, MAP.arena.z, 40, ['#ffe27a', '#ff8fc8', '#7dffc4', '#8fd0ff'], 6, 0.13, 1.6, 4); break
     }
   }
@@ -234,11 +238,13 @@ export class View {
     let a = this.actors.get(c.id)
     if (a) return a
     a = this.pool.get(c.species)?.pop()
-    if (a) { a.group.visible = true; a.anim = new Anim(a.group.children[0], this.assets.get(c.species)) }
+    const tint = SPECIES[c.species].tint
+    if (a) { a.group.visible = true; a.anim = new Anim(a.group.children[0], this.assets.get(modelOf(c.species))) }
     else {
-      const model = this.assets.get(c.species), root = clone(model.scene) as Group, group = new Group()
-      for (const m of meshes(root)) { m.material = M.creatureMaterial((m.material as Material).name); m.castShadow = true }
+      const model = this.assets.get(modelOf(c.species)), root = clone(model.scene) as Group, group = new Group()
+      for (const m of meshes(root)) { const n = (m.material as Material).name; m.material = tint ? M.tintedMaterial(n, tint) : M.creatureMaterial(n); m.castShadow = true }
       group.add(root)
+      if (c.species === 'boar') this.addBrambles(group)
       this.scene.add(group)
       a = { id: 0, species: c.species, group, anim: new Anim(root, model), px: 0, pz: 0, pf: 0, f: 0, mood: '', dead: false, fade: 1 }
     }
@@ -247,6 +253,20 @@ export class View {
     a.anim.loop('idle')
     this.actors.set(c.id, a)
     return a
+  }
+
+  /** Three thorn clusters round the boar, one per layer. */
+  private addBrambles(group: Group) {
+    const src = meshes(this.assets.get('environment').scene.getObjectByName('arena_thorn')!)
+    for (let layer = 0; layer < 3; layer++) {
+      const g = new Group()
+      for (let i = 0; i < 3; i++) for (const s of src) {
+        const an = ((layer + i * 3 + 0.5) / 9) * Math.PI * 2, m = new Mesh(s.geometry, M.palette)
+        m.position.set(Math.sin(an) * 1.35, 0, Math.cos(an) * 1.35); m.rotation.y = an * 2.3; m.scale.setScalar(0.5); m.castShadow = true
+        g.add(m)
+      }
+      group.add(g)
+    }
   }
 
   private animate(a: Actor, c: Creature) {
@@ -258,13 +278,17 @@ export class View {
         if (c.mood === 'charge-windup') a.anim.once('windup', c.t)
         else if (c.mood === 'stomp-windup') a.anim.once('stomp', BOAR.stomp.windup / 0.69)
         else if (a.anim.playing === 'windup') a.anim.stopShot()
+      } else if (SPECIES[c.species].elder) {
+        if (c.species === 'broodmother' && (c.mood === 'windup' || c.mood === 'charge-windup')) a.anim.once('attack', c.t / 0.58)
       } else if (c.mood === 'windup') a.anim.once('attack', SPECIES[c.species].attack!.windup / (c.species === 'mantis' ? 0.6 : 0.58))
     }
     if (c.species === 'boar') {
       if (c.mood === 'charge') a.anim.loop('charge', 1.3)
       else if (c.mood === 'recover') a.anim.loop('recover')
       else a.anim.loop(c.moving ? 'move' : 'idle', 1.1)
-    } else if (c.species === 'frog') a.anim.loop(c.hop ? 'hop' : 'idle', c.hop ? 1.1 : 1, 0.06)
+    } else if (c.species === 'croaker') a.anim.loop(c.mood === 'leap' ? 'hop' : c.moving ? 'move' : 'idle', c.mood === 'leap' ? 0.7 : 1, 0.06)
+    else if (SPECIES[c.species].elder) a.anim.loop(c.moving ? 'move' : 'idle', c.mood === 'charge' ? 2.6 : c.moving ? 1.1 : 0.8)
+    else if (c.species === 'frog') a.anim.loop(c.hop ? 'hop' : 'idle', c.hop ? 1.1 : 1, 0.06)
     else a.anim.loop(c.moving ? 'move' : 'idle', c.moving ? (c.mood === 'wander' ? 1 : 1.9) * slow : 1)
   }
 
@@ -299,18 +323,26 @@ export class View {
       const near = Math.hypot(cx - this.focus.x, cz - this.focus.z) < VIEW_RADIUS
       a.group.visible = near
       if (!near) continue
-      const water = waterAt(cx, cz), hopY = c.hop && c.species === 'frog' ? Math.sin((1 - c.hop / 0.45) * Math.PI) * 0.55 : 0
+      const water = waterAt(cx, cz), hopY = c.hop && c.species === 'frog' ? Math.sin((1 - c.hop / 0.45) * Math.PI) * 0.55 : c.leap && c.mood === 'leap' ? Math.sin(c.leap.t * Math.PI) * ELDER.leap.height : 0
       a.f = mixAngle(a.f, mixAngle(a.pf, c.facing, alpha), Math.min(1, dt * 16))
+      const big = SPECIES[c.species].scale ?? 1
       a.group.position.set(cx, hopY + (water === 'deep' ? -0.32 : water === 'shallow' ? -0.2 : 0), cz)
       a.group.rotation.y = a.f
       // Sucked prey stretches towards the mouth, spins and shrinks to fit.
       const pull = sim.pulled(c) ? Math.max(0, 1 - Math.max(0, Math.hypot(cx - x, cz - z) - 0.8) / 2.4) : 0
       const eaten = p.consuming?.id === c.id ? 1 - 0.55 * (p.consuming.t / BALANCE.consume.time) : 1
-      const late = c.life === 'remains' && c.species !== 'boar' ? Math.min(1, (BALANCE.consume.remainsLife - c.deadFor) / 2) : 1
-      const k = Math.max(0.01, eaten * late) * (1 - 0.68 * pull)
+      const late = c.life === 'remains' && c.species !== 'boar' && !SPECIES[c.species].elder ? Math.min(1, (BALANCE.consume.remainsLife - c.deadFor) / 2) : 1
+      const k = Math.max(0.01, eaten * late) * (1 - (big > 1 ? 0.85 : 0.68) * pull) * big
       a.group.scale.set(k, k, k * (1 + (sim.pulled(c) ? 0.35 : 0)))
       a.group.position.y += pull * 0.4
       a.group.rotation.set(0, sim.pulled(c) ? Math.atan2(cx - x, cz - z) + Math.sin(M.U.time.value * 22 + c.id) * 0.35 : a.f, sim.pulled(c) ? Math.sin(M.U.time.value * 17 + c.id) * 0.5 : 0)
+      if (big > 1 && c.life === 'alive' && !sim.pulled(c)) {
+        // Crouch and tremble before striking; sway and see stars while winded.
+        const T = M.U.time.value
+        if (c.mood === 'charge-windup' || c.mood === 'leap-windup') { a.group.scale.set(k * 1.12, k * 0.84, k * 0.92); a.group.position.x += Math.sin(T * 60) * 0.05 }
+        if (c.mood === 'recover') { a.group.rotation.z = Math.sin(T * 5) * 0.12; if (live && Math.random() < 0.12) this.burst(cx, 1.7, cz, 1, ['#ffe27a'], 1.2, 0.11, 0.6, 1) }
+      }
+      if (c.species === 'boar') a.group.children.slice(1).forEach((g, i) => (g.visible = c.life === 'alive' && i < sim.brambles))
       this.animate(a, c)
       a.anim.update(live)
     }
@@ -337,17 +369,18 @@ export class View {
       this.leap.scale.setScalar(t.ok ? 1 + Math.sin(M.U.time.value * 5) * 0.06 : 0.55)
       this.leap.children[0].visible = t.ok
     }
-    const b = sim.boar
-    this.lane.visible = !!b && b.life === 'alive' && b.mood === 'charge-windup'
-    this.stomp.visible = !!b && b.life === 'alive' && b.mood === 'stomp-windup'
+    const b = sim.fight, el = b && b.species !== 'boar' ? b : null, C = el && el.species !== 'croaker' ? ELDER.charge[el.species as 'cinderback' | 'broodmother'] : null
+    this.lane.visible = !!b && b.mood === 'charge-windup'
+    this.stomp.visible = !!b && (b.mood === 'stomp-windup' || b.mood === 'leap-windup' || b.mood === 'leap')
     if (b && this.lane.visible) {
-      const len = Math.min(BOAR.charge.maxDistance, Math.hypot(b.x - p.x, b.z - p.z) + BOAR.charge.overshoot)
+      const len = C ? C.distance : Math.min(BOAR.charge.maxDistance, Math.hypot(b.x - p.x, b.z - p.z) + BOAR.charge.overshoot)
       this.lane.position.set(b.x, 0.06, b.z)
       this.lane.rotation.y = b.facing
-      this.lane.scale.set(SPECIES.boar.radius * 2, 1, len)
-      ;(this.lane.material as MeshBasicMaterial).opacity = b.t < BOAR.charge.lock ? 0.6 : 0.28
+      this.lane.scale.set(SPECIES[b.species].radius * 2, 1, len)
+      ;(this.lane.material as MeshBasicMaterial).opacity = b.t < (C ?? BOAR.charge).lock ? 0.78 : 0.5
     }
-    if (b && this.stomp.visible) { this.stomp.position.set(b.x, 0.07, b.z); this.stomp.scale.setScalar(BOAR.stomp.radius * (1 - 0.25 * Math.max(0, b.t / BOAR.stomp.windup))) }
+    if (b && b.leap && this.stomp.visible) { this.stomp.position.set(b.leap.to.x, 0.07, b.leap.to.z); this.stomp.scale.setScalar(ELDER.leap.radius * (b.mood === 'leap' ? 1 : 0.75)) }
+    else if (b && this.stomp.visible) { this.stomp.position.set(b.x, 0.07, b.z); this.stomp.scale.setScalar(BOAR.stomp.radius * (1 - 0.25 * Math.max(0, b.t / BOAR.stomp.windup))) }
     const eat = p.consuming && sim.creatures.find(c => c.id === p.consuming!.id)
     this.eat.visible = !!eat
     if (eat) { this.eat.position.set(eat.x, 0.12, eat.z); this.eatFill.uniforms.t.value = p.consuming!.t / BALANCE.consume.time }

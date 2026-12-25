@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { FORM_IDS, FORMS } from '../../src/data/forms'
-import { ORDINARY, SPECIES } from '../../src/data/species'
+import { ELDERS, ORDINARY, SPECIES } from '../../src/data/species'
 import { MAP, PROPS, waterAt } from '../../src/data/world'
 import { findPath, isFree } from '../../src/sim/nav'
 
@@ -12,7 +12,7 @@ it('every form has a dry or shallow route from the hollow to the boar', () => {
   }
 })
 it('every home except the pond island is reachable by land, and the island by swimming', () => {
-  for (const s of ORDINARY) for (const h of SPECIES[s].homes) {
+  for (const s of [...ORDINARY, ...ELDERS]) for (const h of SPECIES[s].homes) {
     const island = Math.hypot(h.x - MAP.pond.x, h.z - MAP.pond.z) < 1
     expect(findPath(MAP.hollow, h, 0.5, island), `${s} ${h.x},${h.z}`).not.toBeNull()
     if (island) expect(findPath(MAP.hollow, h, 0.5, false)).toBeNull()

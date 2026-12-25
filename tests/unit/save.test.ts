@@ -3,7 +3,7 @@ import { newProgress } from '../../src/sim/progression'
 import { BACKUP_KEY, SAVE_KEY, SaveStore, defaultSettings, validate, type Store } from '../../src/save/save'
 
 const mem = (init: Record<string, string> = {}) => { const m = new Map(Object.entries(init)); return { m, s: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) } as Store } }
-const good = () => ({ version: 2, savedAt: 1, resume: 'hollow', taught: ['move'], settings: defaultSettings(), progress: { ...newProgress(), form: 'armored1', unlocked: ['slime', 'armored1'], purchased: ['slime', 'armored1'], biomass: 7, health: 55, diet: { beetle: 6, frog: 1, spider: 0 } } })
+const good = () => ({ version: 3, savedAt: 1, resume: 'hollow', taught: ['move'], settings: defaultSettings(), progress: { ...newProgress(), form: 'armored1', unlocked: ['slime', 'armored1'], purchased: ['slime', 'armored1'], biomass: 7, health: 55, diet: { beetle: 6, frog: 1, spider: 0 } } })
 
 describe('save', () => {
   it('round-trips', () => {

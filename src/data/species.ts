@@ -1,7 +1,8 @@
 import type { Diet } from './forms'
 import MAP from './map.json'
 
-export type SpeciesId = Diet | 'mantis' | 'boar'
+export type ElderId = 'cinderback' | 'croaker' | 'broodmother'
+export type SpeciesId = Diet | 'mantis' | 'boar' | ElderId
 
 export interface SpeciesDef {
   id: SpeciesId
@@ -21,10 +22,15 @@ export interface SpeciesDef {
   /** Share of health at or below which an inhale swallows it whole. 0 = never. */
   gulpAt: number
   hostile: boolean
+  /** Elders are giant one-off versions of a prey species: which diet they rule, and how their model is drawn. */
+  elder?: Diet
+  model?: Diet
+  scale?: number
+  tint?: string
   homes: { x: number; z: number; r: number }[]
 }
 
-const { grove: g, thicket: t, pond: p, rocks: k, arena: a } = MAP
+const { grove: g, thicket: t, pond: p, rocks: k, arena: a, dens } = MAP
 
 export const SPECIES: Record<SpeciesId, SpeciesDef> = {
   beetle: {
@@ -46,10 +52,24 @@ export const SPECIES: Record<SpeciesId, SpeciesDef> = {
     homes: [{ x: 10, z: -4, r: 6 }, { x: k.x - 1, z: k.z + 6, r: 2.5 }],
   },
   boar: {
-    id: 'boar', name: 'Bramble Boar', diet: null, biomass: 0, heal: 0, health: 560, radius: 1.3, speed: 2.4, fleeSpeed: 2.4, sense: 12.5, leash: 15, attack: null, swims: false, gulpAt: 0, hostile: true,
+    id: 'boar', name: 'Bramble Boar', diet: null, biomass: 0, heal: 0, health: 700, radius: 1.3, speed: 2.4, fleeSpeed: 2.4, sense: 12.5, leash: 15, attack: null, swims: false, gulpAt: 0, hostile: true,
     homes: [{ x: a.x, z: a.z - 2, r: 0 }],
   },
+  cinderback: {
+    id: 'cinderback', name: 'Cinderback', diet: 'beetle', biomass: 20, heal: 60, health: 950, radius: 1.05, speed: 2, fleeSpeed: 2, sense: 6.5, leash: 13, attack: null, swims: false, gulpAt: 0.15, hostile: true,
+    homes: [{ ...dens.beetle, r: 0 }], elder: 'beetle', model: 'beetle', scale: 2.5, tint: '#ff9a7a',
+  },
+  croaker: {
+    id: 'croaker', name: 'Old Croaker', diet: 'frog', biomass: 20, heal: 60, health: 900, radius: 1.05, speed: 1.2, fleeSpeed: 1.2, sense: 6.5, leash: 13, attack: null, swims: false, gulpAt: 0.15, hostile: true,
+    homes: [{ ...dens.frog, r: 0 }], elder: 'frog', model: 'frog', scale: 2.5, tint: '#8fc4ff',
+  },
+  broodmother: {
+    id: 'broodmother', name: 'Broodmother', diet: 'spider', biomass: 20, heal: 60, health: 900, radius: 1.1, speed: 2.4, fleeSpeed: 2.4, sense: 6.5, leash: 13,
+    attack: { damage: 14, range: 1.5, windup: 0.6, recover: 1.5, halfArc: 1 }, swims: false, gulpAt: 0.15, hostile: true,
+    homes: [{ ...dens.spider, r: 0 }], elder: 'spider', model: 'spider', scale: 2.2, tint: '#ffa0d8',
+  },
 }
+export const ELDERS: ElderId[] = ['cinderback', 'croaker', 'broodmother']
 export const ORDINARY: SpeciesId[] = ['beetle', 'frog', 'spider', 'mantis']
 
 export const BOAR = {
@@ -62,4 +82,16 @@ export const BOAR = {
   enrageAt: 0.5,
   enragedWindup: 0.8,
   resetMargin: 3.2,
+  /** Share of damage that gets through, by bramble layers left. Each elder swallowed strips one. */
+  brambles: [1, 0.7, 0.5, 0.35],
+} as const
+
+/** Elder fights. Every attack is signalled and can be walked out of at base speed. */
+export const ELDER = {
+  approach: { min: 0.5, max: 1.2 },
+  /** Below this share of health the pattern grows by one step. */
+  angryAt: 0.5,
+  charge: { cinderback: { damage: 24, windup: 0.95, lock: 0.5, speed: 12, distance: 11, recover: 1.5, crashRecover: 3 }, broodmother: { damage: 14, windup: 0.8, lock: 0.45, speed: 11, distance: 7, recover: 1.6, crashRecover: 2.4 } },
+  leap: { damage: 22, windup: 0.75, again: 0.4, time: 0.85, height: 3.2, radius: 2.2, reach: 9, recover: 2.5 },
+  brood: { at: [0.7, 0.35], count: 2, cap: 3, recover: 1.8 },
 } as const

@@ -1,14 +1,15 @@
 import { BALANCE as B } from '../../src/data/balance'
 import { FORMS, type Diet, type FormId } from '../../src/data/forms'
-import { BOAR, SPECIES } from '../../src/data/species'
+import { BOAR, ELDER, SPECIES } from '../../src/data/species'
 import { MAP, dist, inHollow, type Vec } from '../../src/data/world'
-import { findPath, lineClear } from '../../src/sim/nav'
+import { findPath, isFree, lineClear } from '../../src/sim/nav'
 import { evolveBlock } from '../../src/sim/progression'
 import { Sim, type Creature, type Input } from '../../src/sim/sim'
 
 const none = (): Input => ({ x: 0, z: 0, attack: false, ability: false })
 const dir = (a: Vec, b: Vec, s = 1) => { const d = dist(a, b) || 1; return { x: ((b.x - a.x) / d) * s, z: ((b.z - a.z) / d) * s } }
 
+const facing = (p: Vec & { facing: number }, t: Vec) => Math.cos(Math.atan2(t.x - p.x, t.z - p.z) - p.facing) > 0.92
 const side = new WeakMap<Sim, number>()
 
 /** Fights like a person with a quarter second of reaction time, using only signals shown on screen. */
@@ -28,7 +29,7 @@ export function boarBot(s: Sim, attack: boolean): Input {
     const gap = dist(p, b) - SPECIES.boar.radius
     if (gap > 1.1) Object.assign(i, dir(p, b))
     i.attack = gap < 1.5
-    i.ability = gap < 4
+    i.ability = gap < 4 && facing(p, b)
   } else {
     if (dist(p, b) < 6) Object.assign(i, dir(p, b, -1))
     if (s.form.ability === 'venom' && attack) { i.ability = true; if (Math.abs(i.x) + Math.abs(i.z) < 0.1) Object.assign(i, dir(p, b, 0.2)) }
@@ -37,7 +38,36 @@ export function boarBot(s: Sim, attack: boolean): Input {
   return i
 }
 
-/** Plays a whole run: hunts one diet, evolves, then challenges the boar. */
+/** Best of eight directions away from a spot, staying on open den floor. */
+function escape(p: Vec, from: Vec, home: Vec) {
+  let best = { x: 0, z: 0 }, score = -Infinity
+  for (let k = 0; k < 8; k++) {
+    const v = { x: Math.sin((k * Math.PI) / 4), z: Math.cos((k * Math.PI) / 4) }, a = { x: p.x + v.x, z: p.z + v.z }, q = { x: p.x + v.x * 2.2, z: p.z + v.z * 2.2 }
+    const n = dist(q, from) - Math.max(0, dist(q, home) - 6) * 1.5 - (isFree(q.x, q.z, 0.5, false) && isFree(a.x, a.z, 0.5, false) ? 0 : 5)
+    if (n > score) { score = n; best = v }
+  }
+  return best
+}
+
+/** Same reaction time and same signals, for the three elders. */
+export function elderBot(s: Sim, e: Creature, attack: boolean): Input {
+  const p = s.player, i = none(), fd = { x: Math.sin(e.facing), z: Math.cos(e.facing) }, off = fd.z * (p.x - e.x) - fd.x * (p.z - e.z), gap = dist(p, e) - SPECIES[e.species].radius
+  const pup = s.creatures.filter(c => c.species === 'spider' && c.life === 'alive' && dist(c, p) < 3).sort((a, b) => dist(a, p) - dist(b, p))[0]
+  const charging = e.mood === 'charge' || (e.mood === 'charge-windup' && e.t < ELDER.charge[e.species as 'cinderback'].lock - 0.1)
+  if (!charging && e.mood !== 'charge-windup') side.delete(s)
+  else if (!side.has(s)) side.set(s, Math.sign(Math.abs(off) < 0.6 ? fd.z * (e.home.x - p.x) - fd.x * (e.home.z - p.z) || 1 : off))
+  if (attack && s.gulpable(e)) { if (dist(p, e) > 3) Object.assign(i, dir(p, e)); else Object.assign(i, dir(p, e, 0.3)); i.attack = dist(p, e) < 4.5; return i }
+  if (charging) { const g = side.get(s) ?? 1; Object.assign(i, { x: fd.z * g, z: -fd.x * g }) }
+  else if (e.leap && (e.mood === 'leap' || e.mood === 'leap-windup')) { if (dist(p, e.leap.to) < ELDER.leap.radius + 0.7) { Object.assign(i, escape(p, e.leap.to, e.home)); return i } }
+  else if (e.mood === 'windup') Object.assign(i, escape(p, e, e.home))
+  else if (e.mood === 'recover' && attack && e.t > 0.4) { if (gap > 1.1) Object.assign(i, dir(p, e)); i.attack = gap < 1.5; i.ability = gap < 4 && facing(p, e) }
+  else if (pup && attack) { if (pup.mood === 'windup') Object.assign(i, dir(p, pup, -1)); else { Object.assign(i, dir(p, pup, 0.4)); i.attack = Math.floor(s.time * 4) % 3 !== 0 } }
+  else if (dist(p, e) < 4.5) { Object.assign(i, escape(p, e, e.home)); return i }
+  if (dist(p, e.home) > 6) { const h = dir(p, e.home, 0.8); i.x += h.x; i.z += h.z }
+  return i
+}
+
+/** Plays a whole run: hunts one diet, evolves, swallows the elders, then challenges the boar. */
 export class RunBot {
   private path: Vec[] = []
   private until = 0
@@ -58,7 +88,13 @@ export class RunBot {
       if (!inHollow(p, -1)) this.go(MAP.hollow, i)
       return i
     }
+    const foes = s.creatures.filter(c => SPECIES[c.species].elder && c.life !== 'consumed').sort((a, b) => dist(a, p) - dist(b, p)), elder = foes[0]
+    if (elder && dist(p, elder.home) < 12) {
+      if (elder.life === 'remains') { this.go(elder, i); return i }
+      if (s.fight === elder) return elderBot(s, elder, true)
+    }
     const ready = g.form === this.two && g.health > 85
+    if (ready && elder) { this.go(elder, i); return i }
     const boar = s.boar
     if (ready || (boar && boar.mood !== 'idle' && boar.mood !== 'return' && boar.life === 'alive' && dist(p, MAP.arena) < 13)) {
       if (boar && boar.mood !== 'idle' && boar.mood !== 'return' && dist(p, MAP.arena) < 14) return boarBot(s, true)
@@ -71,7 +107,7 @@ export class RunBot {
     if (wind) { Object.assign(i, dir(p, wind, -1)); return i }
     const foe = s.creatures.find(c => c.life === 'alive' && (c.mood === 'pursue' || c.mood === 'recover') && c.species !== 'boar' && dist(c, p) < 4)
     const hurt = g.health < 45 && this.diet === 'spider'
-    const pick = (c: Creature) => c.life === 'alive' && (c.species === (hurt ? 'beetle' : this.diet)) && (s.form.canSwim || dist(c, MAP.pond) > 9)
+    const pick = (c: Creature) => c.life === 'alive' && (c.species === (hurt ? 'beetle' : this.diet)) && (s.form.canSwim || dist(c, MAP.pond) > 9) && foes.every(e => dist(c, e.home) > 9)
     const prey = foe ?? s.creatures.filter(pick).sort((a, b) => dist(p, a) - dist(p, b))[0]
     if (!prey) { this.go(SPECIES[this.diet].homes[0], i); return i }
     const gap = dist(p, prey) - SPECIES[prey.species].radius

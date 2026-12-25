@@ -43,3 +43,9 @@ To try it on a phone on the same Wi-Fi, run `npm run dev -- --host` and open the
 
 Export preset: GLB, Y up, one clip per action, vertex colours, no textures. 1 unit is 1 metre, origin on the ground, facing -Y in Blender and +Z in Three.js.
 `src/data/map.json` drives both the ground mesh and the game's zones: change it, then rebuild the environment.
+
+## Run structure
+
+Eat 8 of one prey for Stage I and 25 for Stage II, then hunt the three Elders in their dens: Cinderback (beetle), Old Croaker (frog) and Broodmother (spider). Weaken one, then hold Attack to swallow it. Each Elder removes a layer of the Bramble Boar's damage-blunting brambles. The boar can be attempted at any time.
+
+Tuning lives in `src/data/species.ts` (`ELDER`, `BOAR`, creature health) and `src/data/forms.ts` (evolution requirements).

@@ -24,49 +24,49 @@ const empty = (form: FormId = 'slime') => {
 const put = (s: Sim, sp: SpeciesId, x: number, z: number): Creature => { const c = s.spawn(sp, 0); c.x = x; c.z = z; c.home = { x, z, r: 1 }; c.t = 99; return c }
 
 describe('progression', () => {
-  it('unlocks at 5 and 15, in any form, and Stage II only after Stage I', () => {
+  it('unlocks at 8 and 25, in any form, and Stage II only after Stage I', () => {
     const p = newProgress()
     p.diet.frog = 4; expect(refreshUnlocks(p)).toEqual([])
-    p.diet.frog = 5; expect(refreshUnlocks(p)).toEqual(['amphibious1'])
+    p.diet.frog = 8; expect(refreshUnlocks(p)).toEqual(['amphibious1'])
     expect(refreshUnlocks(p)).toEqual([])
-    p.diet.frog = 15; expect(refreshUnlocks(p)).toEqual(['amphibious2'])
-    const q = newProgress(); q.diet.beetle = 15
+    p.diet.frog = 25; expect(refreshUnlocks(p)).toEqual(['amphibious2'])
+    const q = newProgress(); q.diet.beetle = 25
     expect(refreshUnlocks(q)).toEqual(['armored1', 'armored2'])
   })
   it('keeps unlocked and purchased separate and requires Stage I to be bought first', () => {
-    const p = newProgress(); p.diet.beetle = 15; p.biomass = 100; refreshUnlocks(p)
+    const p = newProgress(); p.diet.beetle = 25; p.biomass = 100; refreshUnlocks(p)
     expect(p.purchased).toEqual(['slime'])
     expect(evolveBlock(p, 'armored2', SAFE)).toBe('needs-stage-1')
-    expect(evolve(p, 'armored1', SAFE)).toBeNull(); expect(p.biomass).toBe(85)
-    expect(evolve(p, 'armored2', SAFE)).toBeNull(); expect(p.biomass).toBe(45)
+    expect(evolve(p, 'armored1', SAFE)).toBeNull(); expect(p.biomass).toBe(80)
+    expect(evolve(p, 'armored2', SAFE)).toBeNull(); expect(p.biomass).toBe(20)
   })
   it('charges once on repeated taps', () => {
-    const p = newProgress(); p.diet.spider = 5; p.biomass = 40; refreshUnlocks(p)
+    const p = newProgress(); p.diet.spider = 8; p.biomass = 40; refreshUnlocks(p)
     expect(evolve(p, 'venomous1', SAFE)).toBeNull()
     expect(evolve(p, 'venomous1', SAFE)).toBe('current')
-    expect(p.biomass).toBe(25)
+    expect(p.biomass).toBe(20)
   })
   it('switching back costs 10, the slime is free, health share is kept', () => {
-    const p = newProgress(); p.diet.beetle = 5; p.biomass = 30; p.health = 40; refreshUnlocks(p)
+    const p = newProgress(); p.diet.beetle = 8; p.biomass = 35; p.health = 40; refreshUnlocks(p)
     evolve(p, 'armored1', SAFE); expect(p.health).toBe(40)
     expect(price(p, 'slime')).toBe(0); evolve(p, 'slime', SAFE); expect(p.biomass).toBe(15)
     evolve(p, 'armored1', SAFE); expect(p.biomass).toBe(5); expect(p.health).toBe(40)
   })
   it('leaves state unchanged when blocked', () => {
-    const p = newProgress(); p.diet.beetle = 5; p.biomass = 14; refreshUnlocks(p)
+    const p = newProgress(); p.diet.beetle = 8; p.biomass = 19; refreshUnlocks(p)
     const before = JSON.stringify(p)
     expect(evolve(p, 'armored1', SAFE)).toBe('biomass')
-    p.biomass = 15
+    p.biomass = 20
     expect(evolve(p, 'armored1', { ...SAFE, inHollow: false })).toBe('not-safe')
     expect(evolve(p, 'armored1', { ...SAFE, inCombat: true })).toBe('combat')
     expect(evolve(p, 'armored1', { ...SAFE, alive: false })).toBe('dead')
     expect(evolve(p, 'amphibious1', SAFE)).toBe('locked')
-    p.biomass = 14; expect(JSON.stringify(p)).toBe(before)
+    p.biomass = 19; expect(JSON.stringify(p)).toBe(before)
   })
   it('death takes 20% rounded down and keeps everything else', () => {
-    const p = newProgress(); p.biomass = 14; p.health = 0; p.diet.beetle = 6; p.victory = true; refreshUnlocks(p)
+    const p = newProgress(); p.biomass = 14; p.health = 0; p.diet.beetle = 9; p.victory = true; refreshUnlocks(p)
     expect(applyDeath(p)).toBe(2)
-    expect(p).toMatchObject({ biomass: 12, health: 100, victory: true, unlocked: ['slime', 'armored1'], diet: { beetle: 6 } })
+    expect(p).toMatchObject({ biomass: 12, health: 100, victory: true, unlocked: ['slime', 'armored1'], diet: { beetle: 9 } })
     p.biomass = 4; expect(applyDeath(p)).toBe(0)
   })
 })
@@ -175,7 +175,7 @@ describe('abilities', () => {
 
 describe('creatures', () => {
   it('populations start at the cap, never exceed it, and return after being eaten', () => {
-    const s = new Sim(), count = () => s.creatures.filter(c => c.species !== 'boar' && c.life === 'alive').length
+    const s = new Sim(), count = () => s.creatures.filter(c => ORDINARY.includes(c.species) && c.life === 'alive').length
     expect(count()).toBe(20)
     for (const c of [...s.creatures]) if (c.species !== 'boar') s.damage(c, 999)
     expect(count()).toBe(0); run(s, B.respawn.delay + 2); expect(count()).toBeGreaterThan(16)
@@ -202,6 +202,6 @@ describe('creatures', () => {
   it('uses the specified rewards', () => {
     for (const d of ['beetle', 'frog', 'spider'] as const) expect(SPECIES[d]).toMatchObject({ biomass: 3, heal: 10 })
     expect(SPECIES.mantis).toMatchObject({ biomass: 8, heal: 20 }); expect(ORDINARY.reduce((n, o) => n + SPECIES[o].homes.length, 0)).toBe(20)
-    expect(FORMS.armored2.cost).toBe(40)
+    expect(FORMS.armored2).toMatchObject({ threshold: 25, cost: 60 }); expect(FORMS.armored1).toMatchObject({ threshold: 8, cost: 20 })
   })
 })

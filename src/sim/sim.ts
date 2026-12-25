@@ -1,6 +1,6 @@
 import { ABILITIES, BALANCE as B } from '../data/balance'
 import { FORMS, type Diet, type FormId } from '../data/forms'
-import { BOAR, ORDINARY, SPECIES, type SpeciesId } from '../data/species'
+import { BOAR, ELDER, ELDERS, ORDINARY, SPECIES, type SpeciesId } from '../data/species'
 import { MAP, dist, inArena, inHollow, rng, waterAt, type Vec, type Water } from '../data/world'
 import { findPath, isFree, lineClear, moveBody } from './nav'
 import { applyDeath, evolve, newProgress, refreshUnlocks, type EvolveContext, type Progress } from './progression'
@@ -9,7 +9,7 @@ export interface Input { x: number; z: number; attack: boolean; ability: boolean
 export const NO_INPUT: Input = { x: 0, z: 0, attack: false, ability: false }
 
 export type Life = 'alive' | 'remains' | 'consumed'
-export type Mood = 'idle' | 'wander' | 'flee' | 'pursue' | 'windup' | 'recover' | 'return' | 'charge-windup' | 'charge' | 'stomp-windup'
+export type Mood = 'idle' | 'wander' | 'flee' | 'pursue' | 'windup' | 'recover' | 'return' | 'charge-windup' | 'charge' | 'stomp-windup' | 'leap-windup' | 'leap'
 
 export interface Creature extends Vec {
   id: number
@@ -30,7 +30,10 @@ export interface Creature extends Vec {
   hurtAt: number
   /** Last moment an inhale had hold of it. */
   pulledAt: number
-  /** Boar only. */
+  /** Elders only: jumps left in this chain, and broods called. */
+  leap?: { from: Vec; to: Vec; t: number; chain: number }
+  brood?: number
+  /** Boar and charging elders. */
   charge?: { dx: number; dz: number; left: number; hit: boolean; chain: number }
   hop?: number
 }
@@ -44,7 +47,7 @@ export type SimEvent =
   | { type: 'unlock'; form: FormId } | { type: 'evolve'; form: FormId } | { type: 'death'; lost: number } | { type: 'respawn' }
   | { type: 'ability'; id: 'charge' | 'leap' | 'venom' } | { type: 'ability-rejected'; reason: 'landing' } | { type: 'land'; x: number; z: number; radius: number }
   | { type: 'venom-hit'; x: number; z: number } | { type: 'deep-water' } | { type: 'stomp'; x: number; z: number; radius: number }
-  | { type: 'boar-wake' } | { type: 'boar-reset' } | { type: 'boar-crash' } | { type: 'victory' } | { type: 'enemy-attack'; id: number } | { type: 'save' }
+  | { type: 'boar-wake' } | { type: 'boar-reset' } | { type: 'boar-crash' } | { type: 'victory' } | { type: 'elder-wake'; species: SpeciesId } | { type: 'elder-reset'; species: SpeciesId } | { type: 'elder-crash'; x: number; z: number } | { type: 'elder-eaten'; species: SpeciesId; left: number } | { type: 'brood'; x: number; z: number } | { type: 'enemy-attack'; id: number } | { type: 'save' }
 
 type Action =
   | { kind: 'charge'; dx: number; dz: number; left: number; hit: Set<number> }
@@ -74,10 +77,15 @@ export class Sim {
     this.rand = rng(seed)
     for (const s of ORDINARY) SPECIES[s].homes.forEach((_, i) => this.spawn(s, i))
     if (!progress.victory) this.spawn('boar', 0)
+    for (const e of ELDERS) if (!progress.elders.includes(SPECIES[e].elder!)) this.spawn(e, 0)
   }
 
   get form() { return FORMS[this.progress.form] }
   get boar() { return this.creatures.find(c => c.species === 'boar') }
+  /** Layers of bramble still blunting damage to the boar. */
+  get brambles() { return ELDERS.length - this.progress.elders.length }
+  /** The boar or elder currently fighting the player, nearest first. */
+  get fight() { return this.creatures.filter(c => (c.species === 'boar' || SPECIES[c.species].elder) && c.life === 'alive' && this.hunting(c)).sort((a, b) => dist(a, this.player) - dist(b, this.player))[0] }
   get safe() { return inHollow(this.player) }
   get inCombat() { return this.time - this.lastCombat < B.outOfCombatDelay || this.creatures.some(c => c.life === 'alive' && this.hunting(c)) }
   get context(): EvolveContext { return { inHollow: this.safe, alive: this.player.alive, inCombat: this.inCombat } }
@@ -99,8 +107,9 @@ export class Sim {
 
   spawn(species: SpeciesId, home: number): Creature {
     const def = SPECIES[species], h = def.homes[home]
-    const p = species === 'boar' ? { x: h.x, z: h.z } : this.pointNear(h, h.r, def.radius, species === 'frog')
-    const c: Creature = { id: this.nextId++, species, home: h, ...p, facing: species === 'boar' ? 0 : this.rand() * 6.28, health: def.health, life: 'alive', mood: 'idle', t: this.rand() * 2, deadFor: 0, target: null, path: [], repath: 0, venom: null, moving: false, hurtAt: -9, pulledAt: -9 }
+    const boss = species === 'boar' || !!def.elder
+    const p = boss ? { x: h.x, z: h.z } : this.pointNear(h, h.r, def.radius, species === 'frog')
+    const c: Creature = { id: this.nextId++, species, home: h, ...p, facing: boss ? 0 : this.rand() * 6.28, health: def.health, life: 'alive', mood: 'idle', t: this.rand() * 2, deadFor: 0, target: null, path: [], repath: 0, venom: null, moving: false, hurtAt: -9, pulledAt: -9 }
     this.creatures.push(c)
     return c
   }
@@ -170,7 +179,7 @@ export class Sim {
       if (p.pendingHit === 0) {
         const t = this.nearest(B.attack.reach, B.attack.halfArc)
         if (t) {
-          const s = SPECIES[t.species], a = angleTo(p, t), k = t.species === 'boar' ? 0 : B.chomp.shove
+          const s = SPECIES[t.species], a = angleTo(p, t), k = t.species === 'boar' || s.elder ? 0 : B.chomp.shove
           this.damage(t, B.attack.damage)
           // A killing bite leaves the meal in reach.
           if (k && t.life === 'alive') moveBody(t, Math.sin(a) * k, Math.cos(a) * k, s.radius, s.swims, true)
@@ -188,6 +197,7 @@ export class Sim {
     for (const c of [...this.creatures]) {
       if (c.life === 'consumed' || c.species === 'boar') continue
       const d = SPECIES[c.species], gap = dist(p, c), a = angleTo(c, p)
+      if (d.elder && c.life === 'alive' && !this.gulpable(c)) continue
       if (gap > I.range + d.radius || (gap > 1.2 && Math.abs(wrap(angleTo(p, c) - p.facing)) > I.halfArc)) continue
       const weak = c.life === 'remains' || this.gulpable(c)
       // Slow at the edge, irresistible up close.
@@ -221,7 +231,7 @@ export class Sim {
       const m = SPECIES[c.species].radius + B.player.radius * 0.8, dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz) || 1e-6
       if (d >= m) continue
       const push = m - d
-      if (c.species === 'boar') moveBody(p, (dx / d) * push, (dz / d) * push, B.player.radius, this.form.canSwim)
+      if (c.species === 'boar' || SPECIES[c.species].elder) moveBody(p, (dx / d) * push, (dz / d) * push, B.player.radius, this.form.canSwim)
       else moveBody(c, (-dx / d) * push, (-dz / d) * push, SPECIES[c.species].radius, SPECIES[c.species].swims, true)
     }
   }
@@ -290,7 +300,7 @@ export class Sim {
         if (c.life !== 'alive' || a.hit.has(c.id) || dist(p, c) > st.width + SPECIES[c.species].radius) continue
         a.hit.add(c.id)
         this.damage(c, st.damage)
-        if (c.species === 'boar') stop = true
+        if (c.species === 'boar' || SPECIES[c.species].elder) stop = true
       }
       if (stop) p.action = null
       return
@@ -340,7 +350,8 @@ export class Sim {
 
   damage(c: Creature, amount: number, poison = false) {
     if (c.life !== 'alive') return
-    if (c.species === 'boar' && c.mood === 'recover' && !poison) amount *= BOAR.exposedDamage
+    if ((c.species === 'boar' || SPECIES[c.species].elder) && c.mood === 'recover' && !poison) amount *= BOAR.exposedDamage
+    if (c.species === 'boar') amount *= BOAR.brambles[this.brambles]
     c.health -= amount
     this.lastCombat = this.time
     if (!poison) c.hurtAt = this.time
@@ -369,12 +380,12 @@ export class Sim {
       this.emit({ type: 'save' })
     } else {
       const home = SPECIES[c.species].homes.indexOf(c.home)
-      if (home >= 0) this.respawns.push({ species: c.species, home, t: B.respawn.delay })
+      if (home >= 0 && ORDINARY.includes(c.species)) this.respawns.push({ species: c.species, home, t: B.respawn.delay })
     }
   }
 
   private stepRemains(dt: number) {
-    for (const c of this.creatures) if (c.life === 'remains') { c.deadFor += dt; if (c.species !== 'boar' && c.deadFor > B.consume.remainsLife) c.life = 'consumed' }
+    for (const c of this.creatures) if (c.life === 'remains') { c.deadFor += dt; if (ORDINARY.includes(c.species) && c.deadFor > B.consume.remainsLife) c.life = 'consumed' }
     if (this.creatures.some(c => c.life === 'consumed')) this.creatures = this.creatures.filter(c => c.life !== 'consumed')
   }
 
@@ -403,6 +414,7 @@ export class Sim {
     g.health = Math.min(this.form.maxHealth, g.health + d.heal)
     g.biomass += d.biomass
     if (d.diet) g.diet[d.diet]++
+    if (d.elder && !g.elders.includes(d.elder)) { g.elders.push(d.elder); this.emit({ type: 'elder-eaten', species: c.species, left: this.brambles }) }
     this.emit({ type: 'consume', species: c.species, diet: d.diet, biomass: d.biomass, heal: g.health - before, x: c.x, z: c.z })
     for (const form of refreshUnlocks(g)) this.emit({ type: 'unlock', form })
     this.emit({ type: 'save' })
@@ -444,18 +456,20 @@ export class Sim {
       const v = c.venom, tick = Math.min(dt, v.left)
       v.left -= tick
       const before = Math.floor(v.left * 2 + 1e-6)
-      c.health -= v.dps * tick
+      const dps = v.dps * (c.species === 'boar' ? BOAR.brambles[this.brambles] : 1)
+      c.health -= dps * tick
       this.lastCombat = this.time
       // Numbers appear twice a second; damage itself is continuous.
-      if (Math.floor((v.left + tick) * 2 + 1e-6) !== before) this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount: v.dps / 2, poison: true })
+      if (Math.floor((v.left + tick) * 2 + 1e-6) !== before) this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount: dps / 2, poison: true })
       if (c.health <= 0) { c.health = 1e-9; this.damage(c, 1, true); return }
       if (v.left <= 0) c.venom = null
     }
     c.t -= dt
     c.moving = false
-    if (this.pulled(c)) { c.moving = true; return }
+    if (this.pulled(c)) { c.moving = true; c.leap = undefined; return }
     const slow = c.venom ? 1 - c.venom.slow * (c.species === 'boar' ? 0.5 : 1) : 1
     if (c.species === 'boar') this.stepBoar(c, dt, slow)
+    else if (SPECIES[c.species].elder) this.stepElder(c, dt, slow)
     else if (c.species === 'frog') this.stepFrog(c, dt, slow)
     else if (c.species === 'beetle') this.stepBeetle(c, dt, slow)
     else this.stepHunter(c, dt, slow)
@@ -575,6 +589,112 @@ export class Sim {
         if (this.canChase(c) && dist(c, p) < d.sense && lineClear(c, p, 0.2, true)) this.setMood(c, 'pursue')
         else this.wander(c, dt, slow)
     }
+  }
+
+  // ---------------------------------------------------------------- elders
+
+  private stepElder(c: Creature, dt: number, slow: number) {
+    const p = this.player, d = SPECIES[c.species], L = ELDER.leap, angry = c.health < d.health * ELDER.angryAt
+    const gap = dist(c, p) - d.radius - B.player.radius
+    const C = c.species === 'croaker' ? null : ELDER.charge[c.species as 'cinderback' | 'broodmother']
+    const rest = () => this.setMood(c, 'pursue', ELDER.approach.min + this.rand() * (ELDER.approach.max - ELDER.approach.min))
+    if (this.hunting(c) && c.mood !== 'leap' && (!p.alive || this.safe || p.water === 'deep' || dist(p, c.home) > d.leash)) {
+      c.leap = c.charge = undefined
+      this.setMood(c, 'return', 14)
+      if (p.alive) this.emit({ type: 'elder-reset', species: c.species })
+    }
+    switch (c.mood) {
+      case 'pursue': {
+        if (c.t > 0) { if (gap > 0.4) this.walk(c, p, d.speed * slow, dt); return }
+        c.facing = angleTo(c, p)
+        if (!C) { c.leap = { from: { x: c.x, z: c.z }, to: { x: p.x, z: p.z }, t: 0, chain: angry ? 2 : 1 }; return this.setMood(c, 'leap-windup', L.windup) }
+        if (c.species === 'broodmother') {
+          const n = c.brood ?? 0, N = ELDER.brood
+          if (n < N.at.length && c.health < d.health * N.at[n]) { c.brood = n + 1; return this.callBrood(c) }
+          if (gap < d.attack!.range * 0.7) { this.emit({ type: 'enemy-attack', id: c.id }); return this.setMood(c, 'windup', d.attack!.windup) }
+        }
+        c.charge = { dx: 0, dz: 0, left: 0, hit: false, chain: angry && c.species === 'cinderback' ? 1 : 0 }
+        return this.setMood(c, 'charge-windup', C.windup)
+      }
+      case 'charge-windup': {
+        if (c.t > C!.lock) c.facing = turn(c.facing, angleTo(c, p), 7 * dt)
+        if (c.t > 0) return
+        Object.assign(c.charge!, { dx: Math.sin(c.facing), dz: Math.cos(c.facing), left: C!.distance, hit: false })
+        return this.setMood(c, 'charge', 3)
+      }
+      case 'charge': {
+        const ch = c.charge!, step = Math.min(ch.left, C!.speed * slow * dt)
+        const crash = moveBody(c, ch.dx * step, ch.dz * step, d.radius, d.swims, true)
+        ch.left -= step
+        c.moving = true
+        if (!ch.hit && dist(c, p) < d.radius + B.player.radius - 0.1) { ch.hit = true; this.hurtPlayer(C!.damage, c); if (!p.alive) return }
+        if (!crash && ch.left > 1e-3) return
+        if (crash) this.emit({ type: 'elder-crash', x: c.x, z: c.z })
+        else if (ch.chain > 0) { ch.chain--; return this.setMood(c, 'charge-windup', C!.windup) }
+        c.charge = undefined
+        return this.setMood(c, 'recover', crash ? C!.crashRecover : C!.recover)
+      }
+      case 'leap-windup': {
+        const l = c.leap!
+        c.facing = turn(c.facing, angleTo(c, p), 9 * dt)
+        l.to = this.landing(c)
+        if (c.t > 0) return
+        l.from = { x: c.x, z: c.z }; l.t = 0
+        return this.setMood(c, 'leap', L.time)
+      }
+      case 'leap': {
+        const l = c.leap!
+        l.t = Math.min(1, l.t + dt / L.time)
+        c.x = l.from.x + (l.to.x - l.from.x) * l.t
+        c.z = l.from.z + (l.to.z - l.from.z) * l.t
+        c.moving = true
+        if (l.t < 1) return
+        this.emit({ type: 'stomp', x: c.x, z: c.z, radius: L.radius })
+        const again = l.chain-- > 0
+        if (!again) c.leap = undefined
+        this.setMood(c, again ? 'leap-windup' : 'recover', again ? L.again : L.recover)
+        if (dist(c, p) < L.radius + B.player.radius * 0.5) this.hurtPlayer(L.damage, c)
+        return
+      }
+      case 'windup': {
+        const at = d.attack!
+        if (c.t > at.windup * 0.45) c.facing = turn(c.facing, angleTo(c, p), 5 * dt)
+        if (c.t > 0) return
+        this.setMood(c, 'recover', at.recover)
+        if (gap < at.range && Math.abs(wrap(angleTo(c, p) - c.facing)) < at.halfArc) this.hurtPlayer(at.damage, c)
+        return
+      }
+      case 'recover': if (c.t <= 0) rest(); return
+      case 'return':
+        if (dist(c, c.home) < 0.6 || c.t <= 0) { c.health = d.health; c.venom = null; c.brood = 0; this.setMood(c, 'idle'); c.x = c.home.x; c.z = c.home.z }
+        else this.walk(c, c.home, d.speed * 2, dt)
+        return
+      default:
+        if (p.alive && !this.safe && p.water !== 'deep' && dist(p, c) < d.sense) { rest(); this.emit({ type: 'elder-wake', species: c.species }) }
+        else c.facing = turn(c.facing, 0, dt)
+    }
+  }
+
+  /** Where a jump at the player would come down: the nearest open floor short of them. */
+  private landing(c: Creature): Vec {
+    const p = this.player, r = SPECIES[c.species].radius * 0.7, a = angleTo(c, p)
+    for (let d = Math.min(ELDER.leap.reach, dist(c, p)); d > 0.5; d -= 0.4) {
+      const q = { x: c.x + Math.sin(a) * d, z: c.z + Math.cos(a) * d }
+      if (isFree(q.x, q.z, r, false) && !inHollow(q, 1.5)) return q
+    }
+    return { x: c.x, z: c.z }
+  }
+
+  private callBrood(c: Creature) {
+    const N = ELDER.brood, here = this.creatures.filter(q => q.species === 'spider' && q.home === c.home && q.life === 'alive').length
+    for (let i = 0; i < Math.min(N.count, N.cap - here); i++) {
+      const s = this.spawn('spider', 0), q = this.pointNear({ x: c.x + (i ? 1.8 : -1.8), z: c.z }, 0.6, SPECIES.spider.radius)
+      // Sharing the den as home, not one of the species' own homes, keeps them out of the respawn list.
+      Object.assign(s, { ...q, home: c.home, facing: c.facing })
+      this.setMood(s, 'pursue')
+    }
+    this.emit({ type: 'brood', x: c.x, z: c.z })
+    this.setMood(c, 'recover', N.recover)
   }
 
   // ---------------------------------------------------------------- boar

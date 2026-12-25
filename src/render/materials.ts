@@ -61,6 +61,14 @@ export const jellyLow = rim(new MeshStandardMaterial({ vertexColors: true, rough
 
 export const creatureMaterial = (name: string) => (name === 'gloss' ? gloss : palette)
 
+const tinted = new Map<string, typeof palette>()
+/** Same shared look, multiplied by an elder's colour. */
+export const tintedMaterial = (name: string, tint: string) => {
+  const k = name + tint
+  if (!tinted.has(k)) { const m = creatureMaterial(name).clone(); m.color.set(tint); tinted.set(k, m) }
+  return tinted.get(k)!
+}
+
 export function waterMaterial() {
   const P = MAP.pond
   return new ShaderMaterial({
