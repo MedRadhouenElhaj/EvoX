@@ -2,6 +2,9 @@ import type { Input } from '../sim/sim'
 
 const KEYS: Record<string, [number, number]> = { KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] }
 
+/** iOS turns a held finger into text selection, a magnifier or a callout unless touchstart is cancelled. Pointer events still fire. */
+const noDefaults = (el: HTMLElement) => el.addEventListener('touchstart', e => e.preventDefault(), { passive: false })
+
 /** Collects held controls from keyboard, mouse and any number of touches. */
 export class Controls {
   private keys = new Set<string>()
@@ -35,6 +38,7 @@ export class Controls {
       if (e.pointerType === 'mouse' && e.button === 0) { this.mouseAttack = true; this.tapped.attack = true }
     })
     addEventListener('pointerup', e => { if (e.pointerType === 'mouse') this.mouseAttack = false })
+    noDefaults(canvas)
     canvas.addEventListener('contextmenu', e => e.preventDefault())
     // Safari can still zoom or scroll on multi-touch without this.
     document.addEventListener('gesturestart', e => e.preventDefault())
@@ -44,6 +48,7 @@ export class Controls {
   }
 
   bindStick(zone: HTMLElement, base: HTMLElement, knob: HTMLElement) {
+    noDefaults(zone)
     const R = 52
     const draw = () => {
       const s = this.stick
@@ -74,6 +79,7 @@ export class Controls {
   private drawStick = () => {}
 
   bindButton(el: HTMLElement, id: 'attack' | 'ability') {
+    noDefaults(el)
     el.addEventListener('pointerdown', e => {
       if (!this.enabled) return
       e.preventDefault()

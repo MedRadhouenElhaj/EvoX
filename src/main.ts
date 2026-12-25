@@ -51,7 +51,7 @@ function openPause() {
 function openEvolution() {
   if (!playing || ui.open || !sim.canEvolve) return
   controls.clear(); controls.enabled = false
-  const show = () => ui.evolution(sim, id => { if (sim.evolve(id) === null) { teach('evolve'); resume() } else show() }, resume)
+  const show = () => ui.evolution(sim, id => { if (sim.evolve(id) === null) { pump(); teach('evolve'); resume() } else show() }, resume)
   show()
 }
 function confirmFresh() {
