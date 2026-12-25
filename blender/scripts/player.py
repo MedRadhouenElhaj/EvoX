@@ -1,0 +1,310 @@
+"""Slime core, shared rig, six feature sets, seven assembled forms.
+
+Usage: blender -b --factory-startup --python player.py -- [form ...]
+"""
+import sys, os
+sys.path.insert(0, os.path.dirname(__file__))
+from common import *
+
+BONES = {
+    'root': (None, (0, 0, 0)),
+    'body': ('root', (0, 0, 0)),
+    'eyes': ('body', (0, -.5, .52)),
+    'shell_root': ('body', (0, .1, .55)),
+    'fin_L': ('body', (.5, .02, .42)),
+    'fin_R': ('body', (-.5, .02, .42)),
+    'crest_root': ('body', (0, .05, .9)),
+    'jaw_root': ('body', (0, -.52, .34)),
+    'back_root': ('body', (0, .4, .5)),
+}
+FORMS = ['slime', 'armored1', 'armored2', 'amphibious1', 'amphibious2', 'venomous1', 'venomous2']
+
+
+def skin(p):
+    """Unit sphere direction -> slime surface."""
+    p = p.normalized()
+    z = p.z
+    r = .62
+    if z < 0:
+        # Flat puddle base: the skirt reaches the ground at 60% down the sphere.
+        t = min(1, -z / .6)
+        flare = 1 + .32 * t * t
+        return Vector((p.x * r * flare, p.y * r * flare, .3 * (1 - t)))
+    pinch = 1 - .1 * z * z
+    return Vector((p.x * r * pinch, p.y * r * pinch, .3 + z * .66))
+
+
+def at(az, el, off=0.0):
+    """Surface point and outward normal. az 0 = front, + = slime's left (+X)."""
+    a, e = math.radians(az), math.radians(el)
+    d = Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)))
+    p = skin(d)
+    n = Vector((d.x / .62, d.y / .62, d.z / .62)).normalized()
+    return p + n * off, n
+
+
+def orient(p, n, roll=0, scale=1):
+    """Matrix with local +Z along the normal."""
+    q = n.to_track_quat('Z', 'Y') @ Euler((0, 0, math.radians(roll))).to_quaternion()
+    s = (scale,) * 3 if isinstance(scale, (int, float)) else scale
+    return Matrix.LocRotScale(p, q, Vector(s))
+
+
+def patch(me, az0, az1, el0, el1, off, thick, col, rim, bone, nu=8, nv=5, bulge=.03):
+    """Thick curved plate following the slime surface."""
+    vs, fs = [], []
+    for layer in (0, 1):
+        for j in range(nv + 1):
+            for i in range(nu + 1):
+                u, v = i / nu, j / nv
+                h = off + (thick + bulge * math.sin(u * math.pi) * math.sin(v * math.pi) if layer else 0)
+                edge = .035 * layer
+                vs.append(at(az0 + (az1 - az0) * (edge + u * (1 - 2 * edge)), el0 + (el1 - el0) * (edge + v * (1 - 2 * edge)), h)[0])
+    N = (nu + 1) * (nv + 1)
+    idx = lambda l, i, j: l * N + j * (nu + 1) + i
+    for j in range(nv):
+        for i in range(nu):
+            fs.append([idx(1, i, j), idx(1, i + 1, j), idx(1, i + 1, j + 1), idx(1, i, j + 1)])
+            fs.append([idx(0, i, j), idx(0, i, j + 1), idx(0, i + 1, j + 1), idx(0, i + 1, j)])
+    for i in range(nu):
+        fs.append([idx(0, i, 0), idx(0, i + 1, 0), idx(1, i + 1, 0), idx(1, i, 0)])
+        fs.append([idx(0, i + 1, nv), idx(0, i, nv), idx(1, i, nv), idx(1, i + 1, nv)])
+    for j in range(nv):
+        fs.append([idx(0, 0, j + 1), idx(0, 0, j), idx(1, 0, j), idx(1, 0, j + 1)])
+        fs.append([idx(0, nu, j), idx(0, nu, j + 1), idx(1, nu, j + 1), idx(1, nu, j)])
+    o = len(me.v)
+    me.add(vs, fs, col, bone)
+    # Lighter rim reads as a layered edge from the gameplay camera.
+    r = rgb(rim)
+    for l in (0, 1):
+        for i in range(nu + 1):
+            for j in (0, nv):
+                me.c[o + idx(l, i, j)] = r
+        for j in range(nv + 1):
+            for i in (0, nu):
+                me.c[o + idx(l, i, j)] = r
+
+
+def core(me, form):
+    lo, hi = {
+        's': ('#0c8f78', '#7dffc4'), 'a': ('#17896b', '#9af7a8'),
+        'm': ('#0a7fa3', '#6df5ee'), 'v': ('#1f8a6b', '#a8f27a'),
+    }['s' if form == 'slime' else 'm' if form.startswith('am') else form[0]]
+    me.ball(grad(lo, hi, 0, .95), bone='body', seg=36, ring=22, mat='jelly', deform=skin)
+    # Eyes sit proud of the surface so they stay readable at phone size.
+    for s in (1, -1):
+        p, n = at(24 * s, 22, .005)
+        me.ball('#0b1a22', bone='eyes', seg=14, ring=10, mat='gloss', m=orient(p, n, 0, (.095, .125, .055)))
+        q = p + n * .05 + Vector((.028, 0, .04))
+        me.ball('#ffffff', q, .03, bone='eyes', seg=8, ring=6, mat='gloss')
+        p, n = at(43 * s, 3, .0)
+        me.ball('#ff8f9e', bone='body', seg=10, ring=6, mat='palette', m=orient(p, n, 0, (.06, .035, .014)))
+    pts = []
+    for i in range(9):
+        a = -13 + 26 * i / 8
+        pts.append(at(a, 2 - 6 * math.cos(math.radians(a * 6.5)), .012)[0])
+    me.tube(pts, [.008] + [.018] * 7 + [.008], '#0b1a22', bone='jaw_root', seg=6, mat='gloss')
+
+
+def armored(me, stage):
+    warm, dark, rim = '#e07a2f', '#a8481c', '#ffd08a'
+    g = grad(dark, warm, .2, 1.0)
+    if stage == 1:
+        patch(me, 100, 260, 8, 40, .02, .06, g, rim, 'shell_root', 12, 4)
+        patch(me, 115, 245, 38, 74, .05, .06, g, rim, 'shell_root', 10, 4)
+        for s in (1, -1):
+            patch(me, 66 * s if s > 0 else -96, 96 if s > 0 else -66, 5, 36, .015, .05, g, rim, 'shell_root', 5, 4)
+        p, n = at(0, 66, .0)
+        me.tube([p, p + Vector((0, -.05, .13)), p + Vector((0, -.13, .2))], [.09, .055, 0], grad(warm, rim, .9, 1.15), 'shell_root')
+        return
+    for k, (e0, e1, off) in enumerate(((-6, 24, .03), (20, 48, .07), (44, 78, .11))):
+        patch(me, 82 + k * 7, 278 - k * 7, e0, e1, off, .08, g, rim, 'shell_root', 14, 4, .05)
+    for s in (1, -1):
+        a = (50, 84) if s > 0 else (-84, -50)
+        patch(me, *a, -4, 34, .03, .08, g, rim, 'shell_root', 6, 4, .04)
+        # Pauldron spikes widen the silhouette.
+        p, n = at(86 * s, 28, .08)
+        me.tube([p, p + n * .16 + Vector((0, -.05, .05)), p + n * .28 + Vector((0, -.16, .12))], [.1, .06, 0], grad(warm, rim, .5, .85), 'shell_root')
+    for az, el, h in ((180, 14, .22), (180, 38, .24), (180, 64, .22), (148, 30, .18), (212, 30, .18)):
+        p, n = at(az, el, .12)
+        me.tube([p, p + n * h * .6, p + n * h + Vector((0, .02, .03))], [.075, .042, 0], rim, 'shell_root', seg=6)
+    # Ram plate and horn: the charge silhouette.
+    patch(me, -34, 34, 44, 72, .03, .09, g, rim, 'shell_root', 7, 4, .05)
+    p, n = at(0, 54, .08)
+    me.tube([p, p + Vector((0, -.17, .07)), p + Vector((0, -.32, .2)), p + Vector((0, -.38, .36))], [.13, .095, .055, 0], grad(warm, '#fff0c9', .85, 1.2), 'shell_root', seg=9)
+
+
+def web_fan(me, bone, s, base, size, spread, col, spine, rays=4, tilt=0):
+    """Fin made of scalloped membrane plus spines."""
+    bx, by, bz = base
+    angs = [spread[0] + (spread[1] - spread[0]) * i / (rays - 1) for i in range(rays)]
+    out = [(0, 0)]
+    tips = []
+    for i, a in enumerate(angs):
+        r = size * (1 - .13 * abs(i - (rays - 1) * .45))
+        t = (math.cos(math.radians(a)) * r, math.sin(math.radians(a)) * r)
+        tips.append(t)
+        out.append(t)
+        if i < rays - 1:
+            m_ = math.radians((a + angs[i + 1]) / 2)
+            out.append((math.cos(m_) * size * .74, math.sin(m_) * size * .74))
+    m = Matrix.Translation(Vector(base)) @ Matrix.Diagonal((s, 1, 1, 1)) @ Euler((math.radians(tilt), 0, math.radians(-18))).to_matrix().to_4x4()
+    me.fan(out, .025, col, bone, m=m)
+    for t in tips:
+        me.tube([(0, 0, 0), (t[0] * .55, 0, t[1] * .55), (t[0] * 1.06, 0, t[1] * 1.06)], [.035, .026, .006], spine, bone, seg=5, m=m)
+
+
+def crest(me, h, n, col, spine):
+    pts = []
+    for i in range(n):
+        t = i / (n - 1)
+        y = -.28 + .84 * t
+        z = .3 + .66 * math.sqrt(max(0, 1 - (y / .6) ** 2)) - .04
+        hh = h * math.sin(math.pi * (.16 + .74 * t)) ** .8
+        pts.append((y, z, hh))
+    # Membrane as quads between ridge line and scalloped top.
+    vs, fs = [], []
+    line = []
+    for i in range(n):
+        y, z, hh = pts[i]
+        line.append((y, z, y + hh * .35, z + hh))
+        if i < n - 1:
+            y2, z2, h2 = pts[i + 1]
+            line.append(((y + y2) / 2, (z + z2) / 2, (y + y2) / 2 + .2 * hh, (z + z2) / 2 + min(hh, h2) * .7))
+    for x in (-.014, .014):
+        for a, b, c, d in line:
+            vs += [(x, a, b), (x * .3, c, d)]
+    L = len(line)
+    for k, flip in ((0, 0), (1, 1)):
+        for i in range(L - 1):
+            q = [k * 2 * L + 2 * i, k * 2 * L + 2 * i + 1, k * 2 * L + 2 * i + 3, k * 2 * L + 2 * i + 2]
+            fs.append(q[::-1] if flip else q)
+    for i in range(L - 1):
+        a, b = 2 * i + 1, 2 * i + 3
+        fs.append([a, a + 2 * L, b + 2 * L, b])
+    me.add(vs, fs, col, 'crest_root', smooth=False)
+    for y, z, hh in pts:
+        me.tube([(0, y, z), (0, y + hh * .37, z + hh * 1.07)], [.028, .006], spine, 'crest_root', seg=5)
+
+
+def amphibious(me, stage):
+    mem, spine = '#2f8cff', '#ffe27a'
+    g = grad('#1857d6', '#54c8ff', .2, .9)
+    big = stage == 2
+    for s, b in ((1, 'fin_L'), (-1, 'fin_R')):
+        web_fan(me, b, s, (.52 * s, .06, .4), .68 if big else .42, (-22, 72) if big else (-8, 58), g, spine, 5 if big else 4)
+        # Webbed foot, splayed on the ground.
+        f = Matrix.Translation(Vector((.34 * s, -.44, .035))) @ Euler((math.radians(-90), 0, math.radians(20 * s))).to_matrix().to_4x4()
+        k = .36 if big else .28
+        out = [(0, 0)]
+        for i in range(3):
+            a = math.radians(90 + (i - 1) * 34)
+            out.append((math.cos(a) * k, math.sin(a) * k * 1.1))
+            if i < 2:
+                a += math.radians(17)
+                out.append((math.cos(a) * k * .7, math.sin(a) * k * .75))
+        me.fan([(x, -z) for x, z in out], .035, '#2f8cff', 'body', m=f)
+        if big:
+            f2 = Matrix.Translation(Vector((.45 * s, .36, .035))) @ Euler((math.radians(-90), 0, math.radians(70 * s))).to_matrix().to_4x4()
+            me.fan([(x * .8, -z * .8) for x, z in out], .035, '#2f8cff', 'body', m=f2)
+    crest(me, .46 if big else .17, 6 if big else 4, grad('#1857d6', '#6fe0ff', .85, 1.35 if big else 1.1), spine)
+    # Tail fin.
+    k = .5 if big else .3
+    m = Matrix.Translation(Vector((0, .54, .3))) @ Euler((0, 0, math.radians(90))).to_matrix().to_4x4()
+    me.fan([(0, 0), (k * .9, k * .75), (k * .62, k * .1), (k * .95, -k * .35)], .03, g, 'back_root', m=m)
+
+
+def venomous(me, stage):
+    purple, deep, lime = '#a24be0', '#5b1c96', '#d9ff4a'
+    big = stage == 2
+    # Raised zig-zag markings: visible as shape, not only as colour.
+    for s in (1, -1):
+        for az, el0, el1 in ((58, 34, 2), (88, 48, 4), (120, 44, 2)) if big else ((66, 34, 6), (100, 40, 6)):
+            pts = [at((az + (6 if i % 2 else -6)) * s, el0 + (el1 - el0) * i / 4, .0)[0] for i in range(5)]
+            me.tube(pts, [.012, .042, .05, .042, .012], purple, 'body', seg=6)
+        # Fangs.
+        L = .27 if big else .2
+        p, n = at(13 * s, 3, .01)
+        me.tube([p, p + Vector((.015 * s, -.05, -L * .45)), p + Vector((-.01 * s, -.02, -L))], [.055 if big else .04, .042 if big else .03, 0], grad('#d7c7ff', '#ffffff', .05, .35), 'jaw_root', seg=8, mat='gloss')
+        # Angry brow spines.
+        p, n = at(26 * s, 46, .0)
+        k = 1.5 if big else 1
+        me.tube([p, p + n * .1 * k + Vector((.03 * s, .03, .03)), p + n * .17 * k + Vector((.07 * s, .09, .07)) * k], [.05 * k, .032 * k, 0], grad(deep, purple, .75, 1.05), 'crest_root', seg=6)
+    if not big:
+        for i in range(3):
+            p, n = at(180, 66 - i * 24, -.01)
+            me.tube([p, p + n * .1, p + n * .17 + Vector((0, .04, .01))], [.06, .035, 0], purple, 'back_root', seg=6)
+        return
+    for az, el, r in ((180, 62, .2), (142, 40, .165), (218, 40, .165), (180, 24, .17), (150, 74, .12), (210, 74, .12)):
+        p, n = at(az, el, r * .55)
+        me.ball(lambda q, c=p, rr=r: mix(rgb('#8f35dd'), rgb(lime), ((q - c).dot(n) / rr + .35)), p, (r, r, r * 1.12), bone='back_root', seg=12, ring=8, mat='gloss')
+    for az, el in ((160, 10), (200, 10), (118, 24), (242, 24)):
+        p, n = at(az, el, -.01)
+        me.tube([p, p + n * .14, p + n * .27 + Vector((0, .04, .06))], [.06, .038, 0], grad(deep, purple, .3, .8), 'back_root', seg=6)
+
+
+def clips(rig, form):
+    F = ('fin_L', 'fin_R')
+    def fins(d):
+        return {F[0]: {f: {'r': (0, -a, 0)} for f, a in d.items()}, F[1]: {f: {'r': (0, a, 0)} for f, a in d.items()}}
+    blink = {0: {}, 34: {}, 37: {'s': (1, 1, .1)}, 40: {}, 60: {}}
+    clip(rig, 'idle', {
+        'body': {0: {}, 15: {'s': (1.04, 1.04, .94)}, 30: {}, 45: {'s': (.97, .97, 1.05)}, 60: {}},
+        'eyes': blink, 'back_root': {0: {}, 30: {'s': 1.05}, 60: {}}, 'crest_root': {0: {}, 30: {'r': (-4, 0, 0)}, 60: {}},
+        **fins({0: 0, 30: 12, 60: 0})})
+    clip(rig, 'move', {
+        'body': {0: {'s': (1.12, 1.12, .82)}, 5: {'s': (.9, .94, 1.14), 'l': (0, 0, .12), 'r': (8, 0, 0)}, 9: {'s': (.96, .98, 1.05), 'l': (0, 0, .16)}, 14: {'s': (1.02, 1.05, .96), 'l': (0, 0, .03), 'r': (-5, 0, 0)}, 16: {'s': (1.12, 1.12, .82)}},
+        'shell_root': {0: {'l': (0, 0, -.02)}, 8: {'l': (0, 0, .035)}, 16: {'l': (0, 0, -.02)}},
+        'back_root': {0: {'s': (1.05, 1.05, .92)}, 8: {'s': (.96, .96, 1.08)}, 16: {'s': (1.05, 1.05, .92)}},
+        'crest_root': {0: {'r': (6, 0, 0)}, 8: {'r': (-10, 0, 0)}, 16: {'r': (6, 0, 0)}},
+        **fins({0: 22, 8: -18, 16: 22})})
+    clip(rig, 'attack', {
+        'body': {0: {}, 3: {'s': (1.1, .86, 1.04), 'l': (0, .1, 0), 'r': (-12, 0, 0)}, 6: {'s': (.86, 1.4, .84), 'l': (0, -.32, .04), 'r': (12, 0, 0)}, 10: {'s': (1.08, .92, 1.02), 'l': (0, -.06, 0)}, 14: {}},
+        'jaw_root': {0: {}, 3: {'r': (-20, 0, 0)}, 6: {'s': (1.35, 1.1, 1.5)}, 14: {}}})
+    clip(rig, 'hurt', {
+        'body': {0: {}, 2: {'s': (1.2, 1.1, .74), 'l': (0, .1, 0), 'r': (-14, 0, 0)}, 6: {'s': (.92, .92, 1.1), 'r': (5, 0, 0)}, 10: {}},
+        'eyes': {0: {}, 2: {'s': (1.1, 1, .3)}, 8: {'s': (1.1, 1, .3)}, 10: {}}})
+    clip(rig, 'consume', {
+        'body': {0: {}, 5: {'s': (.9, 1.1, 1.12), 'r': (16, 0, 0)}, 9: {'s': (1.2, 1.2, .76), 'r': (8, 0, 0)}, 13: {'s': (1.06, 1.06, .96)}, 18: {}},
+        'jaw_root': {0: {}, 5: {'s': (1.7, 1.1, 2.6)}, 9: {'s': (1.2, 1, .8)}, 13: {'s': (1.4, 1, 1.6)}, 18: {}},
+        'eyes': {0: {}, 9: {'s': (1.1, 1, .25)}, 14: {'s': (1.1, 1, .25)}, 18: {}}})
+    clip(rig, 'evolve', {
+        'body': {0: {}, 8: {'s': (1.25, 1.25, .6)}, 16: {'s': (.7, .7, 1.4), 'l': (0, 0, .5), 'r': (0, 0, 180)}, 24: {'s': (.9, .9, 1.15), 'l': (0, 0, .4), 'r': (0, 0, 360)}, 30: {'s': (1.25, 1.25, .72), 'r': (0, 0, 360)}, 36: {'s': (.95, .95, 1.08), 'r': (0, 0, 360)}, 42: {'r': (0, 0, 360)}}})
+    clip(rig, 'death', {
+        'body': {0: {}, 6: {'s': (.9, .9, 1.14)}, 16: {'s': (1.4, 1.4, .34)}, 24: {'s': (1.55, 1.55, .2)}, 40: {'s': (1.6, 1.6, .16)}},
+        'eyes': {0: {}, 10: {'s': (1.2, 1, .2)}, 40: {'s': (1.2, 1, .2)}}})
+    if form.startswith('armored'):
+        clip(rig, 'charge', {'body': {0: {}, 3: {'s': (1.15, .8, .95), 'l': (0, .12, 0)}, 6: {'s': (.86, 1.3, .86), 'l': (0, -.1, .02), 'r': (18, 0, 0)}, 12: {'s': (.88, 1.26, .88), 'l': (0, -.1, .06), 'r': (15, 0, 0)}, 18: {}},
+                             'eyes': {0: {}, 4: {'s': (1.1, 1, .45)}, 14: {'s': (1.1, 1, .45)}, 18: {}}})
+    if form.startswith('amphibious'):
+        clip(rig, 'leap', {'body': {0: {'s': (1.15, 1.15, .7)}, 4: {'s': (.82, .9, 1.3), 'r': (-16, 0, 0)}, 10: {'s': (1, 1.05, 1)}, 15: {'s': (.9, 1, 1.12), 'r': (14, 0, 0)}, 17: {'s': (1.28, 1.28, .62)}, 22: {}},
+                           **fins({0: 30, 5: -45, 10: 10, 15: -30, 22: 0}), 'crest_root': {0: {}, 6: {'r': (-20, 0, 0)}, 22: {}}})
+    if form.startswith('venomous'):
+        clip(rig, 'venom', {'body': {0: {}, 5: {'s': (1.12, .9, 1.06), 'l': (0, .08, 0), 'r': (-18, 0, 0)}, 8: {'s': (.9, 1.22, .92), 'l': (0, -.16, 0), 'r': (14, 0, 0)}, 14: {}},
+                            'jaw_root': {0: {}, 5: {'r': (-24, 0, 0)}, 8: {'s': (1.5, 1.1, 2)}, 14: {}},
+                            'back_root': {0: {}, 5: {'s': 1.22}, 8: {'s': .86}, 14: {}}})
+
+
+def build(form):
+    reset()
+    rig = make_rig('player_rig', BONES)
+    me = Mesh()
+    core(me, form)
+    if form != 'slime':
+        {'armored': armored, 'amphibious': amphibious, 'venomous': venomous}[form[:-1]](me, int(form[-1]))
+    me.object('player_' + form, rig)
+    clips(rig, form)
+    save('player_' + form)
+    export(form)
+    preview(os.path.join(PREVIEWS, form + '.webp'), 320, (0, 0, .55), 3.6)
+    shots = os.environ.get('EVOX_SHOTS')
+    if shots:
+        preview(os.path.join(shots, form + '_game.png'), 160, (0, 0, .4), 14, 0, 52, bg=1, fov=10)
+        for az in (0, 90, 180):
+            preview(os.path.join(shots, f'{form}_{az}.png'), 220, (0, 0, .55), 3.8, az, 12)
+
+
+if __name__ == '__main__':
+    args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    for f in args or FORMS:
+        build(f)

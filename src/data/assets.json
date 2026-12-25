@@ -1,0 +1,19 @@
+{
+  "playerClips": ["idle", "move", "attack", "hurt", "consume", "evolve", "death"],
+  "models": {
+    "slime": { "file": "models/slime.glb", "kind": "player", "clips": [], "maxTris": 8000, "maxMats": 3 },
+    "armored1": { "file": "models/armored1.glb", "kind": "player", "clips": ["charge"], "maxTris": 8000, "maxMats": 3 },
+    "armored2": { "file": "models/armored2.glb", "kind": "player", "clips": ["charge"], "maxTris": 8000, "maxMats": 3 },
+    "amphibious1": { "file": "models/amphibious1.glb", "kind": "player", "clips": ["leap"], "maxTris": 8000, "maxMats": 3 },
+    "amphibious2": { "file": "models/amphibious2.glb", "kind": "player", "clips": ["leap"], "maxTris": 8000, "maxMats": 3 },
+    "venomous1": { "file": "models/venomous1.glb", "kind": "player", "clips": ["venom"], "maxTris": 8000, "maxMats": 3 },
+    "venomous2": { "file": "models/venomous2.glb", "kind": "player", "clips": ["venom"], "maxTris": 8000, "maxMats": 3 },
+    "beetle": { "file": "models/beetle.glb", "kind": "creature", "clips": ["idle", "move", "hurt", "death"], "maxTris": 4000, "maxMats": 2 },
+    "frog": { "file": "models/frog.glb", "kind": "creature", "clips": ["idle", "move", "hop", "hurt", "death"], "maxTris": 4000, "maxMats": 2 },
+    "spider": { "file": "models/spider.glb", "kind": "creature", "clips": ["idle", "move", "attack", "hurt", "death"], "maxTris": 4000, "maxMats": 2 },
+    "mantis": { "file": "models/mantis.glb", "kind": "creature", "clips": ["idle", "move", "attack", "hurt", "death"], "maxTris": 4000, "maxMats": 2 },
+    "boar": { "file": "models/boar.glb", "kind": "creature", "clips": ["idle", "move", "windup", "charge", "stomp", "recover", "hurt", "death"], "maxTris": 12000, "maxMats": 3 },
+    "environment": { "file": "models/environment.glb", "kind": "environment", "clips": [], "maxTris": 60000, "maxMats": 3,
+      "nodes": ["ground", "tree_a", "tree_b", "tree_c", "rock_a", "rock_b", "rock_c", "shrub_a", "shrub_b", "grass", "flowers", "reeds", "lily", "mushroom", "path_stone", "web_post", "root_hollow", "boundary", "arena_thorn", "arena_arch", "arena_spire", "bones"] }
+  }
+}

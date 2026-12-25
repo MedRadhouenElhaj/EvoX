@@ -1,0 +1,601 @@
+import { ABILITIES, BALANCE as B } from '../data/balance'
+import { FORMS, type Diet, type FormId } from '../data/forms'
+import { BOAR, ORDINARY, SPECIES, type SpeciesId } from '../data/species'
+import { MAP, dist, inArena, inHollow, rng, waterAt, type Vec, type Water } from '../data/world'
+import { findPath, isFree, lineClear, moveBody } from './nav'
+import { applyDeath, evolve, newProgress, refreshUnlocks, type EvolveContext, type Progress } from './progression'
+
+export interface Input { x: number; z: number; attack: boolean; ability: boolean }
+export const NO_INPUT: Input = { x: 0, z: 0, attack: false, ability: false }
+
+export type Life = 'alive' | 'remains' | 'consumed'
+export type Mood = 'idle' | 'wander' | 'flee' | 'pursue' | 'windup' | 'recover' | 'return' | 'charge-windup' | 'charge' | 'stomp-windup'
+
+export interface Creature extends Vec {
+  id: number
+  species: SpeciesId
+  home: { x: number; z: number; r: number }
+  facing: number
+  health: number
+  life: Life
+  mood: Mood
+  t: number
+  /** Seconds since entering the remains state. */
+  deadFor: number
+  target: Vec | null
+  path: Vec[]
+  repath: number
+  venom: { left: number; dps: number; slow: number } | null
+  moving: boolean
+  hurtAt: number
+  /** Boar only. */
+  charge?: { dx: number; dz: number; left: number; hit: boolean; chain: number }
+  hop?: number
+}
+
+export interface Projectile extends Vec { id: number; dx: number; dz: number; left: number; stage: 0 | 1 }
+
+export type SimEvent =
+  | { type: 'swing' } | { type: 'hit'; id: number; x: number; z: number; amount: number; poison?: boolean }
+  | { type: 'hurt'; amount: number; x: number; z: number } | { type: 'kill'; id: number; species: SpeciesId }
+  | { type: 'consume'; species: SpeciesId; diet: Diet | null; biomass: number; heal: number; x: number; z: number }
+  | { type: 'unlock'; form: FormId } | { type: 'evolve'; form: FormId } | { type: 'death'; lost: number } | { type: 'respawn' }
+  | { type: 'ability'; id: 'charge' | 'leap' | 'venom' } | { type: 'ability-rejected'; reason: 'landing' } | { type: 'land'; x: number; z: number; radius: number }
+  | { type: 'venom-hit'; x: number; z: number } | { type: 'deep-water' } | { type: 'stomp'; x: number; z: number; radius: number }
+  | { type: 'boar-wake' } | { type: 'boar-reset' } | { type: 'boar-crash' } | { type: 'victory' } | { type: 'enemy-attack'; id: number } | { type: 'save' }
+
+type Action =
+  | { kind: 'charge'; dx: number; dz: number; left: number; hit: Set<number> }
+  | { kind: 'leap'; from: Vec; to: Vec; t: number }
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+const angleTo = (a: Vec, b: Vec) => Math.atan2(b.x - a.x, b.z - a.z)
+const turn = (from: number, to: number, max: number) => from + Math.max(-max, Math.min(max, wrap(to - from)))
+
+export class Sim {
+  time = 0
+  events: SimEvent[] = []
+  creatures: Creature[] = []
+  projectiles: Projectile[] = []
+  progress: Progress
+  player = {
+    x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, moving: false, water: 'land' as Water,
+    attackCd: 0, pendingHit: 0, abilityCd: 0, action: null as Action | null, deadFor: 0, consuming: null as { id: number; t: number } | null,
+  }
+  private respawns: { species: SpeciesId; home: number; t: number }[] = []
+  private lastCombat = -99
+  private lastDeepNote = -99
+  private nextId = 1
+  private rand: () => number
+  constructor(progress: Progress = newProgress(), seed = 1) {
+    this.progress = progress
+    this.rand = rng(seed)
+    for (const s of ORDINARY) SPECIES[s].homes.forEach((_, i) => this.spawn(s, i))
+    if (!progress.victory) this.spawn('boar', 0)
+  }
+
+  get form() { return FORMS[this.progress.form] }
+  get boar() { return this.creatures.find(c => c.species === 'boar') }
+  get safe() { return inHollow(this.player) }
+  get inCombat() { return this.time - this.lastCombat < B.outOfCombatDelay || this.creatures.some(c => c.life === 'alive' && this.hunting(c)) }
+  get context(): EvolveContext { return { inHollow: this.safe, alive: this.player.alive, inCombat: this.inCombat } }
+  get canEvolve() { const c = this.context; return c.alive && c.inHollow && !c.inCombat }
+
+  private hunting(c: Creature) { return SPECIES[c.species].hostile && c.mood !== 'idle' && c.mood !== 'wander' && c.mood !== 'return' }
+  private emit(e: SimEvent) { this.events.push(e) }
+  drain() { const e = this.events; this.events = []; return e }
+
+  evolve(id: FormId) {
+    const block = evolve(this.progress, id, this.context)
+    if (block) return block
+    this.player.abilityCd = 0
+    this.player.action = null
+    this.emit({ type: 'evolve', form: id })
+    this.emit({ type: 'save' })
+    return null
+  }
+
+  spawn(species: SpeciesId, home: number): Creature {
+    const def = SPECIES[species], h = def.homes[home]
+    const p = species === 'boar' ? { x: h.x, z: h.z } : this.pointNear(h, h.r, def.radius, species === 'frog')
+    const c: Creature = { id: this.nextId++, species, home: h, ...p, facing: species === 'boar' ? 0 : this.rand() * 6.28, health: def.health, life: 'alive', mood: 'idle', t: this.rand() * 2, deadFor: 0, target: null, path: [], repath: 0, venom: null, moving: false, hurtAt: -9 }
+    this.creatures.push(c)
+    return c
+  }
+
+  private pointNear(h: Vec, r: number, radius: number, preferLand = false): Vec {
+    for (let i = 0; i < 30; i++) {
+      const a = this.rand() * 6.283, d = Math.sqrt(this.rand()) * (r + i * 0.1), x = h.x + Math.cos(a) * d, z = h.z + Math.sin(a) * d
+      if (isFree(x, z, radius, false) && !inHollow({ x, z }, 1.5) && (!preferLand || waterAt(x, z) === 'land')) return { x, z }
+    }
+    return { x: h.x, z: h.z }
+  }
+
+  step(dt: number, input: Input) {
+    this.time += dt
+    this.stepPlayer(dt, input)
+    for (const c of this.creatures) if (c.life === 'alive') this.stepCreature(c, dt)
+    this.stepProjectiles(dt)
+    this.stepRemains(dt)
+    this.stepConsume(dt)
+    this.stepRespawns(dt)
+  }
+
+  // ---------------------------------------------------------------- player
+
+  private stepPlayer(dt: number, input: Input) {
+    const p = this.player
+    p.attackCd = Math.max(0, p.attackCd - dt)
+    p.abilityCd = Math.max(0, p.abilityCd - dt)
+    if (!p.alive) {
+      p.deadFor += dt
+      p.moving = false
+      if (p.deadFor >= B.death.transition) this.respawnPlayer()
+      return
+    }
+    p.water = waterAt(p.x, p.z)
+    if (p.action) return this.stepAction(dt)
+    const len = Math.hypot(input.x, input.z)
+    p.moving = len > 0.15
+    if (p.moving) {
+      const k = Math.min(1, len), f = this.form
+      const speed = p.water === 'land' ? B.player.speed : f.canSwim ? f.swimSpeed : B.player.speed * B.player.shallowFactor
+      p.facing = turn(p.facing, Math.atan2(input.x, input.z), 14 * dt)
+      const hit = moveBody(p, (input.x / len) * k * speed * dt, (input.z / len) * k * speed * dt, B.player.radius, f.canSwim)
+      if (hit === 'deep' && this.time - this.lastDeepNote > 4) { this.lastDeepNote = this.time; this.emit({ type: 'deep-water' }) }
+    }
+    this.separate()
+    if (input.attack && p.attackCd === 0 && p.pendingHit === 0) {
+      if (!p.moving) { const n = this.nearest(B.attack.reach, Math.PI); if (n) p.facing = angleTo(p, n) }
+      p.attackCd = B.attack.cooldown
+      p.pendingHit = B.attack.windup
+      this.emit({ type: 'swing' })
+    }
+    if (p.pendingHit > 0) {
+      p.pendingHit = Math.max(0, p.pendingHit - dt)
+      if (p.pendingHit === 0) { const t = this.nearest(B.attack.reach, B.attack.halfArc); if (t) this.damage(t, B.attack.damage) }
+    }
+    if (input.ability && p.abilityCd === 0) this.useAbility()
+  }
+
+  /** Large creatures block the player; small ones are nudged aside. */
+  private separate() {
+    const p = this.player
+    for (const c of this.creatures) {
+      if (c.life !== 'alive') continue
+      const m = SPECIES[c.species].radius + B.player.radius * 0.8, dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz) || 1e-6
+      if (d >= m) continue
+      const push = m - d
+      if (c.species === 'boar') moveBody(p, (dx / d) * push, (dz / d) * push, B.player.radius, this.form.canSwim)
+      else moveBody(c, (-dx / d) * push, (-dz / d) * push, SPECIES[c.species].radius, SPECIES[c.species].swims, true)
+    }
+  }
+
+  nearest(range: number, halfArc: number): Creature | null {
+    const p = this.player
+    let best: Creature | null = null, bd = Infinity
+    for (const c of this.creatures) {
+      if (c.life !== 'alive') continue
+      const d = dist(p, c) - SPECIES[c.species].radius
+      if (d > range || d >= bd) continue
+      if (d > 0.3 && Math.abs(wrap(angleTo(p, c) - p.facing)) > halfArc) continue
+      best = c; bd = d
+    }
+    return best
+  }
+
+  get abilityStats() {
+    const f = this.form
+    return f.ability ? ABILITIES[f.ability][f.stage === 2 ? 1 : 0] : null
+  }
+
+  /** Where a leap would land right now, and whether the spot is allowed. */
+  leapTarget(): { x: number; z: number; ok: boolean } | null {
+    const f = this.form, p = this.player
+    if (f.ability !== 'leap') return null
+    let d: number = ABILITIES.leap[f.stage === 2 ? 1 : 0].distance
+    // Shorten the arc to land beside an enemy ahead, instead of sailing over it.
+    const t = this.nearest(d, 0.5)
+    if (t) d = Math.min(d, Math.max(1.2, dist(p, t) - SPECIES[t.species].radius - B.player.radius))
+    const x = p.x + Math.sin(p.facing) * d, z = p.z + Math.cos(p.facing) * d
+    return { x, z, ok: isFree(x, z, B.player.radius, f.canSwim) }
+  }
+
+  private useAbility() {
+    const p = this.player, f = this.form, s = f.stage === 2 ? 1 : 0, dx = Math.sin(p.facing), dz = Math.cos(p.facing)
+    if (!f.ability) return
+    if (f.ability === 'charge') p.action = { kind: 'charge', dx, dz, left: ABILITIES.charge[s].distance, hit: new Set() }
+    else if (f.ability === 'leap') {
+      const to = this.leapTarget()!
+      if (!to.ok) {
+        // Short pause so a held button does not repeat the warning; the ability itself stays ready.
+        p.abilityCd = 0.3
+        this.emit({ type: 'ability-rejected', reason: 'landing' })
+        return
+      }
+      p.action = { kind: 'leap', from: { x: p.x, z: p.z }, to: { x: to.x, z: to.z }, t: 0 }
+    } else {
+      const a = ABILITIES.venom[s], t = this.nearest(a.range, a.halfCone), ang = t ? angleTo(p, t) : p.facing
+      p.facing = ang
+      this.projectiles.push({ id: this.nextId++, x: p.x + Math.sin(ang) * 0.6, z: p.z + Math.cos(ang) * 0.6, dx: Math.sin(ang), dz: Math.cos(ang), left: a.range, stage: s })
+    }
+    p.abilityCd = ABILITIES[f.ability][s].cooldown
+    this.emit({ type: 'ability', id: f.ability })
+  }
+
+  private stepAction(dt: number) {
+    const p = this.player, a = p.action!, s = this.form.stage === 2 ? 1 : 0
+    p.moving = false
+    if (a.kind === 'charge') {
+      const st = ABILITIES.charge[s], d = Math.min(a.left, st.speed * dt)
+      const hit = moveBody(p, a.dx * d, a.dz * d, B.player.radius, this.form.canSwim)
+      a.left -= d
+      let stop = !!hit || a.left <= 1e-4
+      for (const c of this.creatures) {
+        if (c.life !== 'alive' || a.hit.has(c.id) || dist(p, c) > st.width + SPECIES[c.species].radius) continue
+        a.hit.add(c.id)
+        this.damage(c, st.damage)
+        if (c.species === 'boar') stop = true
+      }
+      if (stop) p.action = null
+      return
+    }
+    const st = ABILITIES.leap[s]
+    a.t = Math.min(1, a.t + dt / st.duration)
+    p.x = a.from.x + (a.to.x - a.from.x) * a.t
+    p.z = a.from.z + (a.to.z - a.from.z) * a.t
+    p.y = Math.sin(a.t * Math.PI) * st.height
+    if (a.t < 1) return
+    p.y = 0
+    p.action = null
+    this.emit({ type: 'land', x: p.x, z: p.z, radius: st.splash })
+    for (const c of this.creatures) if (c.life === 'alive' && dist(p, c) < st.splash + SPECIES[c.species].radius) this.damage(c, st.damage)
+  }
+
+  hurtPlayer(raw: number, from: Vec) {
+    const p = this.player
+    if (!p.alive || (p.action?.kind === 'leap' && p.y > 0.7)) return
+    const amount = raw * this.form.damageTaken
+    this.lastCombat = this.time
+    this.progress.health = Math.max(0, this.progress.health - amount)
+    this.emit({ type: 'hurt', amount, x: from.x, z: from.z })
+    if (this.progress.health > 0) return
+    p.alive = false
+    p.deadFor = 0
+    p.action = null
+    p.pendingHit = 0
+    p.consuming = null
+    p.y = 0
+    const lost = applyDeath(this.progress)
+    this.emit({ type: 'death', lost })
+    this.emit({ type: 'save' })
+    this.resetBoar()
+  }
+
+  private respawnPlayer() {
+    Object.assign(this.player, { x: MAP.hollow.x, z: MAP.hollow.z, y: 0, facing: 0, alive: true, deadFor: 0, attackCd: 0, abilityCd: 0, water: 'land' })
+    this.lastCombat = -99
+    this.projectiles = []
+    for (const c of this.creatures) if (c.life === 'alive' && this.hunting(c)) this.setMood(c, 'return')
+    this.emit({ type: 'respawn' })
+    this.emit({ type: 'save' })
+  }
+
+  // ---------------------------------------------------------------- damage and rewards
+
+  damage(c: Creature, amount: number, poison = false) {
+    if (c.life !== 'alive') return
+    if (c.species === 'boar' && c.mood === 'recover' && !poison) amount *= BOAR.exposedDamage
+    c.health -= amount
+    this.lastCombat = this.time
+    if (!poison) c.hurtAt = this.time
+    this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount, poison })
+    if (c.health > 0) {
+      const d = SPECIES[c.species]
+      if (d.hostile) { if (c.species !== 'boar' && !this.hunting(c) && !this.safe) this.setMood(c, 'pursue') }
+      else if (c.mood !== 'flee') this.setMood(c, 'flee')
+      return
+    }
+    c.health = 0
+    c.life = 'remains'
+    c.deadFor = 0
+    c.venom = null
+    c.moving = false
+    c.charge = undefined
+    this.emit({ type: 'kill', id: c.id, species: c.species })
+    if (c.species === 'boar') {
+      this.progress.victory = true
+      this.emit({ type: 'victory' })
+      this.emit({ type: 'save' })
+    } else {
+      const home = SPECIES[c.species].homes.indexOf(c.home)
+      if (home >= 0) this.respawns.push({ species: c.species, home, t: B.respawn.delay })
+    }
+  }
+
+  private stepRemains(dt: number) {
+    for (const c of this.creatures) if (c.life === 'remains') { c.deadFor += dt; if (c.species !== 'boar' && c.deadFor > B.consume.remainsLife) c.life = 'consumed' }
+    if (this.creatures.some(c => c.life === 'consumed')) this.creatures = this.creatures.filter(c => c.life !== 'consumed')
+  }
+
+  private stepConsume(dt: number) {
+    const p = this.player
+    if (!p.alive || p.action) { p.consuming = null; return }
+    const near = (c: Creature) => c.life === 'remains' && c.species !== 'boar' && dist(p, c) <= B.consume.range
+    let c = p.consuming && this.creatures.find(x => x.id === p.consuming!.id)
+    if (!c || !near(c)) {
+      p.consuming = null
+      c = this.creatures.filter(near).sort((a, b) => dist(p, a) - dist(p, b))[0]
+      if (!c) return
+      p.consuming = { id: c.id, t: 0 }
+    }
+    p.consuming!.t += dt
+    if (p.consuming!.t >= B.consume.time) this.consume(c)
+  }
+
+  /** The only place rewards are granted. A creature pays out once, on the change from remains to consumed. */
+  consume(c: Creature) {
+    if (c.life !== 'remains' || c.species === 'boar' || !this.player.alive) return false
+    const d = SPECIES[c.species], g = this.progress
+    c.life = 'consumed'
+    this.player.consuming = null
+    const before = g.health
+    g.health = Math.min(this.form.maxHealth, g.health + d.heal)
+    g.biomass += d.biomass
+    if (d.diet) g.diet[d.diet]++
+    this.emit({ type: 'consume', species: c.species, diet: d.diet, biomass: d.biomass, heal: g.health - before, x: c.x, z: c.z })
+    for (const form of refreshUnlocks(g)) this.emit({ type: 'unlock', form })
+    this.emit({ type: 'save' })
+    return true
+  }
+
+  private stepRespawns(dt: number) {
+    for (const r of this.respawns) r.t -= dt
+    this.respawns = this.respawns.filter(r => {
+      if (r.t > 0 || dist(this.player, SPECIES[r.species].homes[r.home]) < B.respawn.minPlayerDistance) return true
+      this.spawn(r.species, r.home)
+      return false
+    })
+  }
+
+  private stepProjectiles(dt: number) {
+    this.projectiles = this.projectiles.filter(b => {
+      const a = ABILITIES.venom[b.stage], d = a.speed * dt
+      b.x += b.dx * d; b.z += b.dz * d; b.left -= d
+      for (const c of this.creatures) {
+        if (c.life !== 'alive' || dist(b, c) > SPECIES[c.species].radius + 0.35) continue
+        // Refresh, never stack.
+        c.venom = { left: a.duration, dps: a.dps, slow: a.slow }
+        this.damage(c, a.hit)
+        this.emit({ type: 'venom-hit', x: b.x, z: b.z })
+        return false
+      }
+      if (!isFree(b.x, b.z, 0.1, true)) { this.emit({ type: 'venom-hit', x: b.x, z: b.z }); return false }
+      return b.left > 0
+    })
+  }
+
+  // ---------------------------------------------------------------- creatures
+
+  private setMood(c: Creature, m: Mood, t = 0) { c.mood = m; c.t = t; c.path = []; c.repath = 0; c.target = null }
+
+  private stepCreature(c: Creature, dt: number) {
+    if (c.venom) {
+      const v = c.venom, tick = Math.min(dt, v.left)
+      v.left -= tick
+      const before = Math.floor(v.left * 2 + 1e-6)
+      c.health -= v.dps * tick
+      this.lastCombat = this.time
+      // Numbers appear twice a second; damage itself is continuous.
+      if (Math.floor((v.left + tick) * 2 + 1e-6) !== before) this.emit({ type: 'hit', id: c.id, x: c.x, z: c.z, amount: v.dps / 2, poison: true })
+      if (c.health <= 0) { c.health = 1e-9; this.damage(c, 1, true); return }
+      if (v.left <= 0) c.venom = null
+    }
+    c.t -= dt
+    c.moving = false
+    const slow = c.venom ? 1 - c.venom.slow * (c.species === 'boar' ? 0.5 : 1) : 1
+    if (c.species === 'boar') this.stepBoar(c, dt, slow)
+    else if (c.species === 'frog') this.stepFrog(c, dt, slow)
+    else if (c.species === 'beetle') this.stepBeetle(c, dt, slow)
+    else this.stepHunter(c, dt, slow)
+  }
+
+  private walk(c: Creature, to: Vec, speed: number, dt: number) {
+    const d = SPECIES[c.species]
+    let goal = to
+    c.repath -= dt
+    if (c.repath <= 0) {
+      c.repath = 0.5 + this.rand() * 0.2
+      c.path = lineClear(c, to, d.radius, d.swims) ? [] : findPath(c, to, d.radius, d.swims) ?? []
+    }
+    while (c.path.length && dist(c, c.path[0]) < 0.6) c.path.shift()
+    if (c.path.length) goal = c.path[0]
+    const dd = dist(c, goal)
+    if (dd < 0.05) return
+    const step = Math.min(dd, speed * dt)
+    c.facing = turn(c.facing, angleTo(c, goal), 9 * dt)
+    c.moving = true
+    return moveBody(c, ((goal.x - c.x) / dd) * step, ((goal.z - c.z) / dd) * step, d.radius, d.swims, true)
+  }
+
+  private wander(c: Creature, dt: number, slow: number) {
+    const d = SPECIES[c.species]
+    if (c.mood === 'idle') {
+      if (c.t > 0) return
+      this.setMood(c, 'wander', 6)
+      c.target = this.pointNear(c.home, Math.max(1, c.home.r), d.radius)
+    } else if (c.t <= 0 || !c.target || dist(c, c.target) < 0.4) this.setMood(c, 'idle', 1 + this.rand() * 2.5)
+    else this.walk(c, c.target, d.speed * slow, dt)
+  }
+
+  private stepBeetle(c: Creature, dt: number, slow: number) {
+    const d = SPECIES.beetle, p = this.player
+    if (c.mood === 'flee') {
+      if (c.t <= 0) { if (dist(c, p) > d.sense || c.t < -1.1) this.setMood(c, 'idle', 0.4); return }
+      c.target ??= this.fleePoint(c, 7)
+      if (dist(c, c.target) < 0.6) c.target = this.fleePoint(c, 7)
+      this.walk(c, c.target, d.fleeSpeed * slow, dt)
+      return
+    }
+    // Bold until approached closely, then runs in bursts.
+    if (p.alive && dist(c, p) < d.sense * 0.6) this.setMood(c, 'flee', 2.4)
+    else this.wander(c, dt, slow)
+  }
+
+  private fleePoint(c: Creature, far: number): Vec {
+    const d = SPECIES[c.species], away = angleTo(this.player, c)
+    for (const off of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
+      // Bias back towards home so prey never drifts across the map.
+      const strayed = dist(c, c.home) > d.leash ? 0.6 : 0
+      const a = away + off + strayed * wrap(angleTo(c, c.home) - away)
+      const q = { x: c.x + Math.sin(a) * far, z: c.z + Math.cos(a) * far }
+      if (isFree(q.x, q.z, d.radius, d.swims) && !inHollow(q, 1)) return q
+    }
+    return { x: c.home.x, z: c.home.z }
+  }
+
+  private stepFrog(c: Creature, dt: number, slow: number) {
+    const d = SPECIES.frog, p = this.player
+    if (c.hop) {
+      c.hop = Math.max(0, c.hop - dt)
+      c.moving = true
+      const sp = (c.mood === 'flee' ? d.fleeSpeed : d.speed * 0.55) * slow
+      moveBody(c, Math.sin(c.facing) * sp * dt, Math.cos(c.facing) * sp * dt, d.radius, true, true)
+      if (c.hop === 0) { c.hop = undefined; c.t = c.mood === 'flee' ? 0.62 : 0.8 + this.rand() * 1.6 }
+      return
+    }
+    const threat = p.alive && dist(c, p) < d.sense
+    if (threat && c.mood !== 'flee') this.setMood(c, 'flee', 0.3)
+    if (c.t > 0) return
+    if (c.mood === 'flee' && !threat) { this.setMood(c, 'return', waterAt(c.x, c.z) === 'land' ? 0.6 : 2.5); return }
+    let to: Vec
+    if (c.mood === 'flee') {
+      const away = angleTo(p, c), pond = angleTo(c, MAP.pond)
+      const inWater = waterAt(c.x, c.z) === 'deep'
+      // Water is cover, unless that means jumping at the player.
+      const a = !inWater && Math.abs(wrap(pond - away)) < 1.9 ? away + wrap(pond - away) * 0.6 : away
+      to = { x: c.x + Math.sin(a) * 3, z: c.z + Math.cos(a) * 3 }
+    } else {
+      if (dist(c, c.home) < c.home.r + 0.6) c.mood = 'idle'
+      to = c.mood === 'return' ? c.home : this.pointNear(c.home, Math.max(1, c.home.r), d.radius, true)
+    }
+    c.facing = angleTo(c, to)
+    c.hop = 0.45
+  }
+
+  private canChase(c: Creature) {
+    const d = SPECIES[c.species]
+    return this.player.alive && !this.safe && dist(this.player, c.home) < d.leash + c.home.r && this.player.water !== 'deep'
+  }
+
+  private stepHunter(c: Creature, dt: number, slow: number) {
+    const d = SPECIES[c.species], p = this.player, at = d.attack!, gap = dist(c, p) - d.radius - B.player.radius
+    if (this.hunting(c) && !this.canChase(c)) this.setMood(c, 'return', 14)
+    switch (c.mood) {
+      case 'pursue':
+        if (gap < at.range * 0.7) { this.setMood(c, 'windup', at.windup); this.emit({ type: 'enemy-attack', id: c.id }); return }
+        this.walk(c, p, d.fleeSpeed * slow, dt)
+        return
+      case 'windup':
+        // Tracks loosely at first, then commits.
+        if (c.t > at.windup * 0.45) c.facing = turn(c.facing, angleTo(c, p), 5 * dt)
+        if (c.t > 0) return
+        if (gap < at.range && Math.abs(wrap(angleTo(c, p) - c.facing)) < at.halfArc) this.hurtPlayer(at.damage, c)
+        this.setMood(c, 'recover', at.recover)
+        return
+      case 'recover':
+        if (c.t <= 0) this.setMood(c, 'pursue')
+        return
+      case 'return':
+        if (dist(c, c.home) < c.home.r + 0.8 || c.t <= 0) { c.health = d.health; this.setMood(c, 'idle', 1) }
+        else this.walk(c, c.home, d.speed * 1.8 * slow, dt)
+        return
+      default:
+        if (this.canChase(c) && dist(c, p) < d.sense && lineClear(c, p, 0.2, true)) this.setMood(c, 'pursue')
+        else this.wander(c, dt, slow)
+    }
+  }
+
+  // ---------------------------------------------------------------- boar
+
+  resetBoar() {
+    const c = this.boar
+    if (!c || c.life !== 'alive' || (c.mood === 'idle' && c.health === SPECIES.boar.health)) return
+    c.health = SPECIES.boar.health
+    c.venom = null
+    c.charge = undefined
+    this.setMood(c, 'return', 10)
+    this.emit({ type: 'boar-reset' })
+  }
+
+  private stepBoar(c: Creature, dt: number, slow: number) {
+    const p = this.player, d = SPECIES.boar, C = BOAR.charge, S = BOAR.stomp, enraged = c.health < d.health * BOAR.enrageAt
+    const awake = this.hunting(c)
+    if (awake && !inArena(p, BOAR.resetMargin)) return this.resetBoar()
+    const gap = dist(c, p) - d.radius - B.player.radius
+    const windup = enraged ? BOAR.enragedWindup : C.windup
+    switch (c.mood) {
+      case 'pursue': {
+        if (gap < S.trigger * 0.55 || (c.t <= 0 && gap < S.trigger)) return this.setMood(c, 'stomp-windup', S.windup)
+        if (c.t <= 0) { c.charge = { dx: 0, dz: 0, left: 0, hit: false, chain: enraged ? 1 : 0 }; return this.setMood(c, 'charge-windup', windup) }
+        this.boarMove(c, angleTo(c, p), d.speed * (enraged ? 1.3 : 1) * slow * dt, 3 * dt)
+        return
+      }
+      case 'charge-windup': {
+        if (c.t > C.lock) c.facing = turn(c.facing, angleTo(c, p), 7 * dt)
+        if (c.t > 0) return
+        const ch = c.charge!
+        ch.dx = Math.sin(c.facing); ch.dz = Math.cos(c.facing); ch.hit = false
+        ch.left = Math.min(C.maxDistance, dist(c, p) + C.overshoot)
+        this.setMood(c, 'charge', 3)
+        return
+      }
+      case 'charge': {
+        const ch = c.charge!, step = Math.min(ch.left, C.speed * slow * dt)
+        c.x += ch.dx * step; c.z += ch.dz * step; ch.left -= step
+        c.moving = true
+        if (!ch.hit && dist(c, p) < d.radius + B.player.radius - 0.1) { ch.hit = true; this.hurtPlayer(C.damage, c) }
+        if ((c.mood as Mood) !== 'charge') return // the hit ended the fight
+        const crash = this.clampToArena(c)
+        if (!crash && ch.left > 1e-3) return
+        if (crash) this.emit({ type: 'boar-crash' })
+        if (!crash && ch.chain > 0) { ch.chain--; return this.setMood(c, 'charge-windup', windup) }
+        c.charge = undefined
+        this.setMood(c, 'recover', crash ? C.wallRecover : C.recover)
+        return
+      }
+      case 'stomp-windup':
+        if (c.t > 0) return
+        this.emit({ type: 'stomp', x: c.x, z: c.z, radius: S.radius })
+        this.setMood(c, 'recover', S.recover)
+        if (dist(c, p) < S.radius + B.player.radius * 0.5) this.hurtPlayer(S.damage, c)
+        return
+      case 'recover':
+        if (c.t <= 0) this.setMood(c, 'pursue', BOAR.approach.min + this.rand() * (BOAR.approach.max - BOAR.approach.min))
+        return
+      case 'return':
+        if (dist(c, c.home) < 0.5 || c.t <= 0) { this.setMood(c, 'idle'); c.x = c.home.x; c.z = c.home.z; return }
+        this.boarMove(c, angleTo(c, c.home), d.speed * 2 * dt, 5 * dt)
+        return
+      default:
+        if (p.alive && inArena(p, -0.5)) { this.setMood(c, 'pursue', 1.2); this.emit({ type: 'boar-wake' }) }
+        else c.facing = turn(c.facing, 0, dt)
+    }
+  }
+
+  private boarMove(c: Creature, ang: number, step: number, maxTurn: number) {
+    c.facing = turn(c.facing, ang, maxTurn)
+    c.x += Math.sin(c.facing) * step
+    c.z += Math.cos(c.facing) * step
+    c.moving = true
+    this.clampToArena(c)
+  }
+
+  private clampToArena(c: Creature) {
+    const a = MAP.arena, m = a.r - SPECIES.boar.radius * 0.6, d = dist(c, a)
+    if (d <= m) return false
+    c.x = a.x + ((c.x - a.x) / d) * m
+    c.z = a.z + ((c.z - a.z) / d) * m
+    return true
+  }
+}
